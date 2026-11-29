@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="center">
+  <main class="auth">
+    <div class="brand big">Your app</div>
+    <p class="muted">Sign in, or make an account.</p>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="login" type="button">Sign in</button>
+      <button class="tab" data-tab="signup" type="button">Create account</button>
+    </div>
+
+    <form id="login-form" class="card">
+      <label>Email
+        <input name="email" type="email" required autocomplete="email">
+      </label>
+      <label>Password
+        <input name="password" type="password" required autocomplete="current-password">
+      </label>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+
+    <form id="signup-form" class="card" hidden>
+      <label>Full name
+        <input name="fullName" required autocomplete="name">
+      </label>
+      <label>Email
+        <input name="email" type="email" required autocomplete="email">
+      </label>
+      <label>Password
+        <input name="password" type="password" required minlength="8" autocomplete="new-password">
+      </label>
+      <button class="btn primary" type="submit">Create account</button>
+    </form>
+
+    <p id="error" class="error" hidden></p>
+  </main>
+
+  <script type="module">
+    import { api } from '/js/api.js';
+
+    const params = new URLSearchParams(location.search);
+    const requested = params.get('next');
+    const next = requested && requested.startsWith('/') ? requested : '/app.html';
+    const errorBox = document.getElementById('error');
+    const loginForm = document.getElementById('login-form');
+    const signupForm = document.getElementById('signup-form');
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+    }
+
+    // 401 is the normal answer for a visitor who is not signed in; anything else
+    // means the server or the database is unhappy.
+    try {
+      await api('/api/auth/me');
+      location.replace(next);
+    } catch (err) {
+      if (err.status !== 401) showError(`Could not reach the server: ${err.message}`);
+    }
+
+    for (const tab of document.querySelectorAll('.tab')) {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((other) => other.classList.toggle('active', other === tab));
+        loginForm.hidden = tab.dataset.tab !== 'login';
+        signupForm.hidden = tab.dataset.tab !== 'signup';
+        errorBox.hidden = true;
+      });
+    }
+
+    loginForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = new FormData(loginForm);
+      try {
+        await api('/api/auth/login', {
+          method: 'POST',
+          body: { email: form.get('email'), password: form.get('password') },
+        });
+        location.replace(next);
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    signupForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = new FormData(signupForm);
+      try {
+        await api('/api/auth/register', {
+          method: 'POST',
+          body: {
+            fullName: form.get('fullName'),
+            email: form.get('email'),
+            password: form.get('password'),
+          },
+        });
+        location.replace(next);
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  </script>
+</body>
+</html>

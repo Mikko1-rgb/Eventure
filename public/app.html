@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>App</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/app.html">Your app</a>
+    <span class="spacer"></span>
+    <span id="who" class="muted small"></span>
+    <button id="logout" class="btn ghost small" type="button">Sign out</button>
+  </header>
+
+  <main class="wrap">
+    <p id="error" class="error" hidden></p>
+
+    <section class="card">
+      <h1>Your app goes here</h1>
+      <p class="muted">
+        Signed in as <span id="email" class="code"></span>
+        <span id="role" class="badge"></span>
+      </p>
+      <p class="muted small">
+        This page is the pattern to copy: it calls a guarded endpoint, and a session that has
+        expired sends the reader back to the sign-in form.
+      </p>
+    </section>
+  </main>
+
+  <script type="module">
+    import { api } from '/js/api.js';
+
+    try {
+      const { user } = await api('/api/auth/me');
+      document.getElementById('who').textContent = user.full_name;
+      document.getElementById('email').textContent = user.email;
+      document.getElementById('role').textContent = user.role;
+    } catch (err) {
+      if (err.status === 401) {
+        location.replace('/?next=' + encodeURIComponent(location.pathname));
+      } else {
+        const box = document.getElementById('error');
+        box.textContent = err.message;
+        box.hidden = false;
+      }
+    }
+
+    document.getElementById('logout').addEventListener('click', async () => {
+      await api('/api/auth/logout', { method: 'POST' });
+      location.replace('/');
+    });
+  </script>
+</body>
+</html>

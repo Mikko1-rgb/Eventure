@@ -1,4 +1,8 @@
-:root {
+/* Bootstrap 5.3 supplies the components; this file only themes them.
+   Change the palette here, and every Bootstrap component follows. */
+
+:root,
+[data-bs-theme='dark'] {
   --bg: #0b0f16;
   --panel: #141a23;
   --panel-2: #1b232f;
@@ -6,17 +10,34 @@
   --text: #e7edf5;
   --muted: #93a1b1;
   --accent: #6c8cff;
-  --accent-2: #2dd4bf;
   --good: #3fb950;
   --warn: #d9a521;
   --bad: #f85149;
   --radius: 14px;
-}
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+  --bs-body-bg: var(--bg);
+  --bs-body-color: var(--text);
+  --bs-body-font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --bs-body-font-size: 0.9375rem;
+  --bs-body-line-height: 1.55;
+
+  --bs-secondary-color: var(--muted);
+  --bs-emphasis-color: var(--text);
+  --bs-border-color: var(--line);
+  --bs-border-radius: 10px;
+  --bs-border-radius-lg: var(--radius);
+  --bs-tertiary-bg: var(--panel-2);
+
+  --bs-link-color: var(--accent);
+  --bs-link-color-rgb: 108, 140, 255;
+  --bs-link-hover-color: #8ba4ff;
+
+  --bs-primary: var(--accent);
+  --bs-primary-rgb: 108, 140, 255;
+  --bs-success: var(--good);
+  --bs-warning: var(--warn);
+  --bs-danger: var(--bad);
+
 }
 
 /* The hidden attribute must win over component display rules such as .card's
@@ -26,200 +47,20 @@
 }
 
 body {
-  margin: 0;
-  min-height: 100vh;
   background:
     radial-gradient(900px 480px at 50% -15%, #16233a 0%, transparent 70%) no-repeat,
     var(--bg);
-  color: var(--text);
-  font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-body.center {
-  display: grid;
-  place-items: center;
-  padding: 32px 16px;
-}
-
-h1 {
-  font-size: 1.7rem;
-  margin: 0 0 6px;
-  letter-spacing: -0.02em;
-}
-
-h2 {
-  font-size: 1.05rem;
-  margin: 0 0 4px;
-  letter-spacing: -0.01em;
-}
-
-h3 {
-  font-size: 1rem;
-  margin: 0 0 6px;
-}
-
-p {
-  margin: 0 0 8px;
-}
-
-a {
-  color: var(--accent);
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.small {
-  font-size: 0.85rem;
-}
-
-.spacer {
-  flex: 1;
-}
-
-/* layout ------------------------------------------------------------------ */
-
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
-  background: rgba(11, 15, 22, 0.85);
-  backdrop-filter: blur(8px);
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
+/* shapes the pages reuse ---------------------------------------------------- */
 
 .brand {
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--text);
-  text-decoration: none;
 }
 
-.brand.big {
-  font-size: 1.6rem;
-}
-
-.wrap {
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 24px 20px 64px;
-}
-
-.wrap.narrow {
-  max-width: 620px;
-}
-
-section {
-  margin-bottom: 32px;
-}
-
-.section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.split {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: 2fr 1fr;
-}
-
-.grid {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
-}
-
-.row {
-  display: flex;
-  align-items: center;
-}
-
-.row.gap {
-  gap: 10px;
-}
-
-.row.wrap {
-  flex-wrap: wrap;
-}
-
-@media (max-width: 760px) {
-  .split {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* surfaces ---------------------------------------------------------------- */
-
-.card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.card.center {
-  align-items: center;
-  text-align: center;
-}
-
-.stats {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  margin-bottom: 16px;
-}
-
-.stat {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px 16px;
-}
-
-.stat b {
-  display: block;
-  font-size: 1.6rem;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-}
-
-.stat span {
-  color: var(--muted);
-  font-size: 0.82rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.badge {
-  display: inline-block;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.78rem;
-  align-self: flex-start;
-}
-
-.badge.good {
-  color: var(--good);
-  border-color: rgba(63, 185, 80, 0.35);
-}
-
-.badge.warn {
-  color: var(--warn);
-  border-color: rgba(217, 165, 33, 0.35);
+.auth {
+  width: min(420px, 100%);
 }
 
 .code {
@@ -228,163 +69,91 @@ section {
   font-size: 0.95rem;
 }
 
-/* forms ------------------------------------------------------------------- */
+/* components --------------------------------------------------------------- */
 
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 0.85rem;
-  color: var(--muted);
+.navbar {
+  --bs-navbar-brand-color: var(--text);
+  --bs-navbar-brand-hover-color: #fff;
+  background: rgba(11, 15, 22, 0.85);
+  backdrop-filter: blur(8px);
 }
 
-input,
-select,
-textarea {
-  width: 100%;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-  font: inherit;
-}
-
-input:focus,
-select:focus,
-textarea:focus {
-  outline: 2px solid rgba(108, 140, 255, 0.45);
-  outline-offset: 1px;
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  transition: filter 0.15s ease, transform 0.05s ease;
-}
-
-.btn:hover {
-  filter: brightness(1.15);
-}
-
-.btn:active {
-  transform: translateY(1px);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.btn.primary {
-  background: linear-gradient(180deg, #7a97ff, #5b78e8);
-  border-color: transparent;
-  color: #08101f;
-}
-
-.btn.ghost {
-  background: transparent;
-}
-
-.btn.small {
-  padding: 6px 12px;
-  font-size: 0.85rem;
-}
-
-/* tabs -------------------------------------------------------------------- */
-
-.tabs {
-  display: flex;
-  gap: 6px;
+.nav-pills {
+  --bs-nav-pills-link-active-bg: rgba(108, 140, 255, 0.16);
+  --bs-nav-pills-link-active-color: var(--text);
+  --bs-nav-link-color: var(--muted);
+  --bs-nav-link-hover-color: var(--text);
+  gap: 4px;
   padding: 4px;
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 12px;
-  margin-bottom: 12px;
 }
 
-.tab {
-  flex: 1;
-  padding: 8px;
-  border: 0;
+.nav-pills .nav-link {
   border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
   font-weight: 600;
-  cursor: pointer;
 }
 
-.tab.active {
-  background: var(--panel);
+.form-control,
+.form-select {
+  background-color: var(--panel-2);
+  border-color: var(--line);
   color: var(--text);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
 }
 
-.auth {
-  width: min(420px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.form-control::placeholder {
+  color: #6f7d8d;
 }
 
-/* table ------------------------------------------------------------------- */
-
-.table-wrap {
-  overflow-x: auto;
-  margin: 0 -18px -18px;
-  padding: 0 18px 18px;
+.form-control:focus,
+.form-select:focus {
+  background-color: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: 0 0 0 3px rgba(108, 140, 255, 0.18);
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-  white-space: nowrap;
+/* Bootstrap sets a component's variables inside its own rule, so overriding
+   them on :root has no effect. Components that need a different surface get
+   their variables set on the component itself. */
+.card {
+  --bs-card-bg: var(--panel);
+  --bs-card-cap-bg: var(--panel);
+  --bs-card-border-color: var(--line);
+  --bs-card-border-radius: var(--radius);
 }
 
-th,
-td {
-  text-align: left;
-  padding: 9px 12px 9px 0;
-  border-bottom: 1px solid var(--line);
+.btn {
+  --bs-btn-font-weight: 600;
+  --bs-btn-padding-y: 0.5rem;
+  --bs-btn-padding-x: 1rem;
 }
 
-th {
-  color: var(--muted);
-  font-size: 0.76rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 600;
+.btn-primary {
+  --bs-btn-bg: #5b78e8;
+  --bs-btn-border-color: #5b78e8;
+  --bs-btn-color: #08101f;
+  --bs-btn-hover-bg: #7a97ff;
+  --bs-btn-hover-border-color: #7a97ff;
+  --bs-btn-hover-color: #08101f;
+  --bs-btn-active-bg: #4c68d4;
+  --bs-btn-active-border-color: #4c68d4;
+  --bs-btn-active-color: #08101f;
+  --bs-btn-disabled-bg: #5b78e8;
+  --bs-btn-disabled-border-color: #5b78e8;
+  --bs-btn-disabled-color: #08101f;
+  --bs-btn-focus-shadow-rgb: 108, 140, 255;
 }
 
-tr:last-child td {
-  border-bottom: 0;
-}
-
-/* messages ---------------------------------------------------------------- */
-
-.error {
-  color: var(--bad);
-  background: rgba(248, 81, 73, 0.1);
-  border: 1px solid rgba(248, 81, 73, 0.3);
-  border-radius: 10px;
-  padding: 9px 12px;
+.table {
+  --bs-table-bg: transparent;
+  --bs-table-border-color: var(--line);
   font-size: 0.9rem;
 }
 
-.notice {
-  color: var(--muted);
-  font-size: 0.9rem;
+.alert-danger {
+  --bs-alert-color: var(--bad);
+  --bs-alert-bg: rgba(248, 81, 73, 0.1);
+  --bs-alert-border-color: rgba(248, 81, 73, 0.3);
 }

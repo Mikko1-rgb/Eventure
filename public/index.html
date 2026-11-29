@@ -1,47 +1,59 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in</title>
+  <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="/app.css">
 </head>
-<body class="center">
-  <main class="auth">
-    <div class="brand big">Your app</div>
-    <p class="muted">Sign in, or make an account.</p>
+<body class="d-flex align-items-center min-vh-100">
+  <main class="auth mx-auto py-5">
+    <div class="brand fs-4 mb-1">Your app</div>
+    <p class="text-body-secondary mb-3">Sign in, or make an account.</p>
 
-    <div class="tabs">
-      <button class="tab active" data-tab="login" type="button">Sign in</button>
-      <button class="tab" data-tab="signup" type="button">Create account</button>
-    </div>
+    <ul class="nav nav-pills mb-3">
+      <li class="nav-item flex-fill">
+        <button class="nav-link active w-100" data-tab="login" type="button">Sign in</button>
+      </li>
+      <li class="nav-item flex-fill">
+        <button class="nav-link w-100" data-tab="signup" type="button">Create account</button>
+      </li>
+    </ul>
 
-    <form id="login-form" class="card">
-      <label>Email
-        <input name="email" type="email" required autocomplete="email">
-      </label>
-      <label>Password
-        <input name="password" type="password" required autocomplete="current-password">
-      </label>
-      <button class="btn primary" type="submit">Sign in</button>
+    <form id="login-form" class="card p-4 gap-3">
+      <div>
+        <label class="form-label" for="login-email">Email</label>
+        <input class="form-control" id="login-email" name="email" type="email" required autocomplete="email">
+      </div>
+      <div>
+        <label class="form-label" for="login-password">Password</label>
+        <input class="form-control" id="login-password" name="password" type="password" required autocomplete="current-password">
+      </div>
+      <button class="btn btn-primary" type="submit">Sign in</button>
     </form>
 
-    <form id="signup-form" class="card" hidden>
-      <label>Full name
-        <input name="fullName" required autocomplete="name">
-      </label>
-      <label>Email
-        <input name="email" type="email" required autocomplete="email">
-      </label>
-      <label>Password
-        <input name="password" type="password" required minlength="8" autocomplete="new-password">
-      </label>
-      <button class="btn primary" type="submit">Create account</button>
+    <form id="signup-form" class="card p-4 gap-3" hidden>
+      <div>
+        <label class="form-label" for="signup-name">Full name</label>
+        <input class="form-control" id="signup-name" name="fullName" required autocomplete="name">
+      </div>
+      <div>
+        <label class="form-label" for="signup-email">Email</label>
+        <input class="form-control" id="signup-email" name="email" type="email" required autocomplete="email">
+      </div>
+      <div>
+        <label class="form-label" for="signup-password">Password</label>
+        <input class="form-control" id="signup-password" name="password" type="password" required minlength="8" autocomplete="new-password">
+        <div class="form-text">At least 8 characters.</div>
+      </div>
+      <button class="btn btn-primary" type="submit">Create account</button>
     </form>
 
-    <p id="error" class="error" hidden></p>
+    <div id="error" class="alert alert-danger mt-3 mb-0" role="alert" hidden></div>
   </main>
 
+  <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
   <script type="module">
     import { api } from '/js/api.js';
 
@@ -51,6 +63,7 @@
     const errorBox = document.getElementById('error');
     const loginForm = document.getElementById('login-form');
     const signupForm = document.getElementById('signup-form');
+    const tabs = document.querySelectorAll('[data-tab]');
 
     function showError(message) {
       errorBox.textContent = message;
@@ -66,9 +79,9 @@
       if (err.status !== 401) showError(`Could not reach the server: ${err.message}`);
     }
 
-    for (const tab of document.querySelectorAll('.tab')) {
+    for (const tab of tabs) {
       tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach((other) => other.classList.toggle('active', other === tab));
+        for (const other of tabs) other.classList.toggle('active', other === tab);
         loginForm.hidden = tab.dataset.tab !== 'login';
         signupForm.hidden = tab.dataset.tab !== 'signup';
         errorBox.hidden = true;

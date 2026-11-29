@@ -1,35 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>App</title>
+  <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header class="bar">
-    <a class="brand" href="/app.html">Your app</a>
-    <span class="spacer"></span>
-    <span id="who" class="muted small"></span>
-    <button id="logout" class="btn ghost small" type="button">Sign out</button>
-  </header>
+  <nav class="navbar navbar-expand sticky-top border-bottom">
+    <div class="container-fluid px-3">
+      <a class="navbar-brand brand" href="/app.html">Your app</a>
+      <div class="d-flex align-items-center gap-2 ms-auto">
+        <span id="who" class="text-body-secondary small"></span>
+        <button id="logout" class="btn btn-sm btn-outline-secondary" type="button">Sign out</button>
+      </div>
+    </div>
+  </nav>
 
-  <main class="wrap">
-    <p id="error" class="error" hidden></p>
+  <main class="container py-4">
+    <div id="error" class="alert alert-danger" role="alert" hidden></div>
 
-    <section class="card">
-      <h1>Your app goes here</h1>
-      <p class="muted">
-        Signed in as <span id="email" class="code"></span>
-        <span id="role" class="badge"></span>
-      </p>
-      <p class="muted small">
-        This page is the pattern to copy: it calls a guarded endpoint, and a session that has
-        expired sends the reader back to the sign-in form.
-      </p>
+    <section class="card mb-4">
+      <div class="card-body d-flex flex-column gap-2">
+        <h1 class="h3 mb-1">Your app goes here</h1>
+        <p class="text-body-secondary mb-0">
+          Signed in as <span id="email" class="code"></span>
+          <span id="role" class="badge text-bg-secondary align-text-bottom"></span>
+        </p>
+        <p class="text-body-secondary small mb-0">
+          This page is the pattern to copy: it calls a guarded endpoint, and a session that has
+          expired sends the reader back to the sign-in form.
+        </p>
+      </div>
     </section>
   </main>
 
+  <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
   <script type="module">
     import { api } from '/js/api.js';
 

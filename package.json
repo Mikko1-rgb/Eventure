@@ -13,6 +13,7 @@
     "test": "node test/smoke.test.mjs"
   },
   "dependencies": {
+    "bootstrap": "^5.3.9",
     "express": "^5.1.0",
     "pg": "^8.13.1"
   },

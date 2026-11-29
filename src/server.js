@@ -11,6 +11,13 @@ const app = express();
 app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(here, '..', 'public')));
 
+// Bootstrap is read straight from the installed package: no CDN call, no build
+// step, no vendored copy that drifts, and `npm install` is the only setup.
+app.use(
+  '/vendor/bootstrap',
+  express.static(path.join(here, '..', 'node_modules', 'bootstrap', 'dist'), { maxAge: '7d' }),
+);
+
 app.use('/api/auth', authRoutes);
 
 // Mount your own routers here, following the same shape as the auth router:

@@ -183,6 +183,8 @@ try {
     check('GET /app.html 200', (await fetch(`${APP}/app.html`)).status === 200);
     check('GET /app.css 200', (await fetch(`${APP}/app.css`)).status === 200);
     check('GET /js/api.js 200', (await fetch(`${APP}/js/api.js`)).status === 200);
+    check('GET bootstrap css 200', (await fetch(`${APP}/vendor/bootstrap/css/bootstrap.min.css`)).status === 200);
+    check('GET bootstrap bundle 200', (await fetch(`${APP}/vendor/bootstrap/js/bootstrap.bundle.min.js`)).status === 200);
     check('GET /dashboard.html 404', (await fetch(`${APP}/dashboard.html`)).status === 404);
 
     console.log('\n[6] database constraints');

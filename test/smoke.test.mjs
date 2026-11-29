@@ -179,12 +179,30 @@ try {
     for (const pathname of ['/api/tickets/ABC', '/api/events', '/api/checkin', '/api/nope']) {
       check(`GET ${pathname} is 404`, (await call(pathname)).status === 404);
     }
-    check('GET / 200', (await fetch(`${APP}/`)).status === 200);
-    check('GET /app.html 200', (await fetch(`${APP}/app.html`)).status === 200);
-    check('GET /app.css 200', (await fetch(`${APP}/app.css`)).status === 200);
-    check('GET /js/api.js 200', (await fetch(`${APP}/js/api.js`)).status === 200);
-    check('GET bootstrap css 200', (await fetch(`${APP}/vendor/bootstrap/css/bootstrap.min.css`)).status === 200);
-    check('GET bootstrap bundle 200', (await fetch(`${APP}/vendor/bootstrap/js/bootstrap.bundle.min.js`)).status === 200);
+    const indexRes = await fetch(`${APP}/`);
+    const indexHtml = await indexRes.text();
+    check('GET / 200', indexRes.status === 200);
+    check('/ serves the React shell', indexHtml.includes('<div id="root">'), indexHtml.slice(0, 200));
+
+    const script = indexHtml.match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1];
+    check('/ references the built bundle', Boolean(script), indexHtml.slice(0, 400));
+    if (script) {
+      const res = await fetch(APP + script);
+      check('built js 200', res.status === 200);
+      check(
+        'built js is javascript',
+        (res.headers.get('content-type') ?? '').includes('javascript'),
+        res.headers.get('content-type'),
+      );
+    }
+
+    const stylesheet = indexHtml.match(/<link[^>]+href="(\/assets\/[^"]+\.css)"/)?.[1];
+    check('/ references the built stylesheet', Boolean(stylesheet), indexHtml.slice(0, 400));
+    if (stylesheet) {
+      check('built css 200', (await fetch(APP + stylesheet)).status === 200);
+    }
+
+    check('GET /app 200 (client route)', (await fetch(`${APP}/app`)).status === 200);
     check('GET /dashboard.html 404', (await fetch(`${APP}/dashboard.html`)).status === 404);
 
     console.log('\n[6] database constraints');

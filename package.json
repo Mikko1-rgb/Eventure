@@ -8,17 +8,36 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "concurrently -k -n api,web \"node --watch src/server.js\" \"vite\"",
+    "dev:api": "node --watch src/server.js",
+    "dev:web": "vite",
+    "build": "vite build",
     "migrate": "node scripts/migrate.js",
+    "pretest": "npm run build",
     "test": "node test/smoke.test.mjs"
   },
   "dependencies": {
-    "bootstrap": "^5.3.9",
+    "@radix-ui/react-label": "^2.1.17",
+    "@radix-ui/react-slot": "^1.5.0",
+    "@radix-ui/react-tabs": "^1.2.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "express": "^5.1.0",
-    "pg": "^8.13.1"
+    "lucide-react": "^1.84.0",
+    "pg": "^8.13.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
-    "@electric-sql/pglite-socket": "^0.3.1"
+    "@electric-sql/pglite-socket": "^0.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0"
   }
 }

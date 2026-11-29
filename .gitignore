@@ -1,4 +1,6 @@
 node_modules/
 .env
+# `npm run build` output; the source is client/
+public/
 *.log
 .DS_Store

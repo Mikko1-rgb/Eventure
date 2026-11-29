@@ -1,11 +1,8 @@
 # Node + Postgres starter
 
-Working infrastructure for a server-rendered Node app: Express 5, Postgres through `pg`,
-cookie sessions, plain HTML pages that call a JSON API, and Bootstrap 5.3 for the UI.
-No ORM, no build step, no framework.
-
-It contains no domain model on purpose. Every table beyond accounts and sessions is yours to
-design.
+Working infrastructure for a full-stack app: Express 5, Postgres through `pg`, cookie sessions,
+and a React front end built with Vite, Tailwind CSS 4 and shadcn/ui. No ORM, no domain model —
+every table beyond accounts and sessions is yours to design.
 
 ## Requirements
 
@@ -19,10 +16,22 @@ createdb app_dev
 cp .env.example .env      # then edit DATABASE_URL
 npm install
 npm run migrate
+npm run build             # compiles client/ into public/
 npm start                 # http://127.0.0.1:3000
 ```
 
-Open the root page and create an account. `npm run dev` restarts on file changes.
+Open the root page and create an account.
+
+## Development
+
+```bash
+npm run dev               # http://127.0.0.1:5173
+```
+
+That runs two processes: Express on port 3000 (the API) and Vite on port 5173 (the pages, with
+hot reload). Vite forwards `/api` to Express, so the app is one origin to the browser. Use
+`npm run dev:api` and `npm run dev:web` to run them separately, and `npm run build` before
+`npm start` to serve the production bundle from Express.
 
 ## What is included
 
@@ -35,63 +44,54 @@ Open the root page and create an account. `npm run dev` restarts on file changes
 | Guard | `src/auth.js` | `requireUser()` and `requireUser('admin')` middleware |
 | Database | `src/db.js` | `query()` and `withTransaction()` on a shared pool |
 | Config | `src/env.js` | reads `.env` with no dependency |
-| Pages | `public/` | `app.css`, `js/api.js`, the sign-in page and one authenticated page |
-| UI | `public/app.css` + Bootstrap 5.3 | full component set, themed dark; served at `/vendor/bootstrap` |
+| API | `src/routes/auth.js` | sign up, sign in, sign out, and a guarded `/me` |
+| Pages | `client/src` | React 19, routed by `react-router-dom` |
+| UI | `client/src/components/ui` | shadcn/ui components, themed in `client/src/index.css` |
 
 ## UI
 
-Bootstrap 5.3 supplies the components. `src/server.js` serves the installed package at
-`/vendor/bootstrap`, so there is no CDN call, no build step, and no vendored copy to keep in
-sync — `npm install` is the only setup. Pages opt into the dark theme with
-`<html data-bs-theme="dark">` and load two stylesheets, framework first:
+shadcn/ui components are source files in `client/src/components/ui`, not a dependency you import
+from a package. Included: `button`, `input`, `label`, `card`, `tabs`, `alert` and `sonner`
+(toasts). Icons come from `lucide-react`.
 
-```html
-<link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
-<link rel="stylesheet" href="/app.css">
+Add any other component from the shadcn registry:
+
+```bash
+npx shadcn@latest add dialog
 ```
 
-`public/app.css` is not a component library of its own. It only sets the palette, radii and the
-few page shapes by overriding Bootstrap's CSS variables, so changing `:root` there re-themes
-every component at once. Available out of the box: forms, cards, tables, badges, alerts, modals,
-dropdowns, toasts, navs, spinners, offcanvas.
+`components.json` and `jsconfig.json` already point the CLI at `client/src`, so new files land
+beside the existing ones and import through the `@/` alias.
 
-Interactive components need the bundle, which both pages already load last. It is a classic
-script that defines a global, not an ES module:
+Two rules keep the theme coherent:
 
-```html
-<script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+- **Colours and radii live in `client/src/index.css`.** The `:root` block defines the design
+  tokens; `@theme inline` maps them to Tailwind utilities such as `bg-card` and
+  `text-muted-foreground`. Change a token there and every component follows.
+- **`className` is merged, not appended in order.** Components pass it through `cn()` from
+  `client/src/lib/utils.js`, so `<Card className="max-w-sm">` wins over the component's own
+  classes. Use utilities for layout; leave variants to the component's `variant` prop.
+
+```jsx
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { toast } from 'sonner';
+
+<Card>
+  <CardHeader>
+    <CardTitle>Saved</CardTitle>
+  </CardHeader>
+  <CardContent>
+    <Button onClick={() => toast.success('It worked')}>Show a toast</Button>
+  </CardContent>
+</Card>
 ```
 
-```js
-new bootstrap.Modal(document.getElementById('confirm')).show();
-bootstrap.Toast.getOrCreateInstance(document.getElementById('saved')).show();
-```
+`<Toaster />` is mounted once in `client/src/main.jsx`, outside the routes, so a toast survives
+navigation. There is no `tailwind.config.js` — Tailwind 4 is configured from `index.css` — and
+the app is dark-only, with `class="dark"` on `<html>`.
 
-A modal and a toast, copy-paste ready:
-
-```html
-<div class="modal fade" id="confirm" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title h5">Delete this?</h2>
-        <button class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">This cannot be undone.</div>
-      <div class="modal-footer">
-        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button class="btn btn-danger">Delete</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="toast-container position-fixed bottom-0 end-0 p-3">
-  <div id="saved" class="toast" role="status"><div class="toast-body">Saved.</div></div>
-</div>
-```
-
-Component reference: <https://getbootstrap.com/docs/5.3/components/>.
+Component reference: <https://ui.shadcn.com/docs/components>.
 
 ## Roles
 
@@ -108,7 +108,8 @@ update users set role = 'admin' where email = 'you@example.com';
 1. Write `migrations/002_your_thing.sql`.
 2. Add `src/routes/yourThing.js` using `Router()`, `requireUser()` and `query()` from `../db.js`.
 3. Mount it in `src/server.js` beside `/api/auth`.
-4. Add a page in `public/` that calls it through `api()` from `/js/api.js`.
+4. Add a page in `client/src/pages`, a route for it in `client/src/App.jsx`, and call the API
+   through `api()` from `@/lib/api`.
 
 Anything that counts, caps or allocates needs a lock — a plain read-then-write will race:
 
@@ -127,10 +128,12 @@ await withTransaction(async (client) => {
 npm test
 ```
 
-`test/smoke.test.mjs` boots PGlite (real Postgres compiled to WebAssembly) inside the test
-process, exposes it on a TCP port, then runs `scripts/migrate.js` and `src/server.js` against it
-unmodified. It checks the migration, sign-up, sign-in, the session guard, sign-out and the
-database constraints. No Postgres install and no running server needed.
+`npm test` builds the client first (the `pretest` script), then runs `test/smoke.test.mjs`.
+That test boots PGlite (real Postgres compiled to WebAssembly) inside the test process, exposes
+it on a TCP port, then runs `scripts/migrate.js` and `src/server.js` against it unmodified. It
+checks the migration, sign-up, sign-in, the session guard, sign-out, the database constraints,
+and that Express serves the built bundle and the client routes. No Postgres install and no
+running server needed.
 
 If port `55433` or `3134` is taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
 

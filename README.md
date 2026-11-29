@@ -146,6 +146,13 @@ useEffect(() => connect(room), [room]);
 `no-unused-vars` treats a leading underscore as deliberate (`(_req, res)`), and `public/` is
 ignored because it is generated.
 
+`.githooks/pre-push` runs `npm run lint` and aborts the push when it fails. `npm install` turns
+it on for a clone through the `prepare` script (`git config core.hooksPath .githooks`);
+`git push --no-verify` skips it. Treat it as a courtesy, not enforcement — GitHub only enforces
+required status checks on private repositories on a paid plan, so if the gate has to be real,
+make the repository public (branch protection is free there) or move it to a Team or Enterprise
+organization; a GitHub Education account gives student teams that for free.
+
 ## Tests
 
 ```bash

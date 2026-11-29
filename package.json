@@ -13,6 +13,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "prepare": "git config core.hooksPath .githooks || true",
     "migrate": "node scripts/migrate.js",
     "pretest": "npm run build",
     "test": "node test/smoke.test.mjs"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs on `git push` and stops it when lint fails.
+#
+# Enabled per clone by `npm install` (the "prepare" script points
+# core.hooksPath here); to enable it by hand:
+#
+#   git config core.hooksPath .githooks
+#
+# `git push --no-verify` skips it. That is why this is a courtesy to the team
+# and not a substitute for branch protection.
+
+npm run lint

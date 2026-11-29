@@ -12,6 +12,7 @@
     "dev:api": "node --watch src/server.js",
     "dev:web": "vite",
     "build": "vite build",
+    "lint": "eslint .",
     "migrate": "node scripts/migrate.js",
     "pretest": "npm run build",
     "test": "node test/smoke.test.mjs"
@@ -34,9 +35,13 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
     "@electric-sql/pglite-socket": "^0.3.1",
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.0"
   }

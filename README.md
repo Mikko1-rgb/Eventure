@@ -122,6 +122,30 @@ await withTransaction(async (client) => {
 });
 ```
 
+## Linting
+
+```bash
+npm run lint
+```
+
+ESLint 9's flat config lives in `eslint.config.js`. It covers `client/`, `src/`, `scripts/` and
+`test/`, follows the recommended rules, and adds the React hooks rules to `client/`:
+
+- `react-hooks/rules-of-hooks` — a hook called conditionally, in a loop, or after an early return.
+- `react-hooks/exhaustive-deps` — a `useEffect`/`useMemo`/`useCallback` list missing a value it
+  reads, which is the usual cause of a value that never updates.
+
+Both are errors, so a pull request that mixes them up goes red. If a dependency really must be
+left out, disable that one line with a comment saying why rather than weakening the rule:
+
+```js
+// eslint-disable-next-line react-hooks/exhaustive-deps -- reconnect only when the room changes
+useEffect(() => connect(room), [room]);
+```
+
+`no-unused-vars` treats a leading underscore as deliberate (`(_req, res)`), and `public/` is
+ignored because it is generated.
+
 ## Tests
 
 ```bash
@@ -143,6 +167,7 @@ If port `55433` or `3134` is taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
 
 | Job | What it proves |
 |---|---|
+| `lint` | ESLint passes, including the React hooks rules; everything else waits on it |
 | `test` | the client builds and the whole smoke test passes, on Node 20, 22 and 24 |
 | `postgres` | `npm run migrate` applies to a real Postgres 16 server, and a second run changes nothing |
 | `build` (push to `main`) | the production bundle uploads as the `client-build` artifact |

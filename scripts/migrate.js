@@ -38,7 +38,7 @@ async function main() {
         console.log(`apply ${file}`);
       } catch (err) {
         await client.query('ROLLBACK');
-        throw new Error(`${file} failed: ${err.message}`);
+        throw new Error(`${file} failed: ${err.message}`, { cause: err });
       }
     }
     console.log('Migrations up to date.');

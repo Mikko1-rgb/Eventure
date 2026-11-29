@@ -38,7 +38,7 @@ app.use((req, res, next) => {
 
 // Must stay last and must keep all four arguments, or Express treats it as a
 // normal middleware and errors fall through to the default handler.
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
   if (status >= 500) console.error(err);
   res.status(status).json({

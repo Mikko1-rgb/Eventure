@@ -137,6 +137,25 @@ running server needed.
 
 If port `55433` or `3134` is taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| Job | What it proves |
+|---|---|
+| `test` | the client builds and the whole smoke test passes, on Node 20, 22 and 24 |
+| `postgres` | `npm run migrate` applies to a real Postgres 16 server, and a second run changes nothing |
+| `build` (push to `main`) | the production bundle uploads as the `client-build` artifact |
+
+A pull request that breaks the build, the tests, a migration or a supported Node version fails
+before it reaches `main`. Neither job needs a secret, and `npm ci` fails when
+`package-lock.json` is out of step with `package.json`.
+
+**Deploying.** The workflow stops at the artifact: there is no host configured yet. Add your
+host's deploy action as the last step of the `build` job and keep its token in
+Settings → Secrets → Actions. Then protect `main` and require the `test`, `postgres` and
+`build` checks.
+
 ## Deliberately not included
 
 No domain tables, no seed data, no demo accounts, no realtime, no email, no deployment config.

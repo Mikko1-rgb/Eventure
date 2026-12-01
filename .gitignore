@@ -4,3 +4,6 @@ node_modules/
 public/
 *.log
 .DS_Store
+
+# PGlite data directory created by `npm run db`
+.pgdata/

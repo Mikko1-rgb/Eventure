@@ -1,195 +1,137 @@
-# Node + Postgres starter
+# Eventure — event operations
 
-Working infrastructure for a full-stack app: Express 5, Postgres through `pg`, cookie sessions,
-and a React front end built with Vite, Tailwind CSS 4 and shadcn/ui. No ORM, no domain model —
-every table beyond accounts and sessions is yours to design.
+A full event management system: accounts, events and agendas, participant registration with a
+waitlist, venues, QR check-in, budgets, in-app notifications, an analytics dashboard that updates
+as tickets are scanned, and an assistant that answers from the live data.
 
-## Requirements
+Express 5, Postgres through `pg`, cookie sessions, React 19 with Vite, Tailwind CSS 4 and
+shadcn/ui. No ORM and no external services required.
 
-- Node 20+
-- Postgres 14+
-
-## Setup
+## Run it
 
 ```bash
-createdb app_dev
-cp .env.example .env      # then edit DATABASE_URL
 npm install
-npm run migrate
-npm run build             # compiles client/ into public/
-npm start                 # http://127.0.0.1:3000
+npm run db          # Postgres (PGlite, real Postgres in WASM) on 127.0.0.1:55432, data in .pgdata/
+npm run migrate     # in a second terminal
+npm run seed        # demo venues, events, 600+ registrations
+npm run build
+npm start           # http://127.0.0.1:3000
 ```
 
-Open the root page and create an account.
+`npm run dev` instead runs Express on `PORT` (3000 by default) and Vite on 5173
+with hot reload. The API port must be different from the Postgres port; Vite
+forwards API requests to the configured `PORT`.
 
-## Development
+The first account to register owns the workspace and is given the `admin` role, so a fresh install
+has an organizer without touching the database. Every later account is a regular attendee; an
+organizer promotes people from **Team**.
 
-```bash
-npm run dev               # http://127.0.0.1:5173
-```
+### Demo accounts (after `npm run seed`)
 
-That runs two processes: Express on port 3000 (the API) and Vite on port 5173 (the pages, with
-hot reload). Vite forwards `/api` to Express, so the app is one origin to the browser. Use
-`npm run dev:api` and `npm run dev:web` to run them separately, and `npm run build` before
-`npm start` to serve the production bundle from Express.
-
-## What is included
-
-| Piece | Where | Notes |
+| Account | Role | Password |
 |---|---|---|
-| Accounts | `migrations/001_init.sql` | `users` and `sessions` only |
-| Migrations | `scripts/migrate.js` | applies each `migrations/*.sql` once, recorded in `schema_migrations` |
-| Passwords | `src/auth.js` | scrypt, salted per account |
-| Sessions | `src/auth.js` | 32-byte token in an httpOnly cookie; only its SHA-256 hash is stored; 12-hour expiry |
-| Guard | `src/auth.js` | `requireUser()` and `requireUser('admin')` middleware |
-| Database | `src/db.js` | `query()` and `withTransaction()` on a shared pool |
-| Config | `src/env.js` | reads `.env` with no dependency |
-| API | `src/routes/auth.js` | sign up, sign in, sign out, and a guarded `/me` |
-| Pages | `client/src` | React 19, routed by `react-router-dom` |
-| UI | `client/src/components/ui` | shadcn/ui components, themed in `client/src/index.css` |
+| `organizer@gather.test` | organizer | `password123` |
+| `maya.okonkwo@example.com` | attendee | `password123` |
+| `theo.marchetti@example.com` | attendee | `password123` |
 
-## UI
+`npm run seed -- --force` wipes the event data and reseeds it. `npm run db:reset` deletes the
+whole `.pgdata/` directory if you want a clean database.
 
-shadcn/ui components are source files in `client/src/components/ui`, not a dependency you import
-from a package. Included: `button`, `input`, `label`, `card`, `tabs`, `alert` and `sonner`
-(toasts). Icons come from `lucide-react`.
+## What is in it
 
-Add any other component from the shadcn registry:
+| Feature | Where it lives | Notes |
+|---|---|---|
+| Registration and login | `src/routes/auth.js`, `client/src/pages/sign-in.jsx` | scrypt passwords, httpOnly session cookie, 12-hour expiry |
+| Event management | `src/routes/events.js`, `client/src/pages/events.jsx`, `event-detail.jsx` | draft → published → live → completed, with per-event accent colours |
+| Participant registration | `src/registrations.js`, `src/routes/registrations.js` | capacity enforced inside a transaction; a full room produces a waitlist |
+| Event scheduling | `event_sessions` table, Schedule tab | agenda grouped by day, with room, speaker and capacity per slot |
+| Attendee management | Attendee tab, `/app/attendees` | search, filter by event or status, add walk-ins, confirm or waitlist, remove |
+| Notification system | `src/notify.js`, `src/routes/notifications.js`, bell in the shell | registration confirmations, waitlist moves, warnings, event announcements |
+| Attendance monitoring | `attendance_logs`, Door desk, event Overview | every scan is a row, so attendance is auditable and reportable |
+| Reports and analytics | `src/analytics.js`, `/app/reports` | turnout, budget variance, category mix, ticket mix, CSV export |
+| Budget tracking | `budget_items`, Budget tab | planned vs committed per line, paid state, over-plan flagged in rose |
+| Venue management | `src/routes/venues.js`, `/app/venues` | capacity, day rate, contact, notes, event counts |
+| QR attendance | `/api/registrations/:id/qr`, `components/checkin-panel.jsx` | QR generated server-side; door staff scan with the camera or type the code |
+| Realtime analytics | `src/realtime.js`, `useAnalyticsStream` | one SSE stream per dashboard; every write publishes a fresh snapshot |
+| Chatbot assistant | `src/routes/assistant.js`, `/app/assistant` | Gemini when `GEMINI_API_KEY` is set, otherwise a built-in rules engine over the same rows |
+| Event recommendations | `/api/assistant/recommendations` | scored from the attendee's own history, seats left and time to the door |
 
-```bash
-npx shadcn@latest add dialog
-```
+## Configuration
 
-`components.json` and `jsconfig.json` already point the CLI at `client/src`, so new files land
-beside the existing ones and import through the `@/` alias.
+`.env` (copy from `.env.example`):
 
-Two rules keep the theme coherent:
-
-- **Colours and radii live in `client/src/index.css`.** The `:root` block defines the design
-  tokens; `@theme inline` maps them to Tailwind utilities such as `bg-card` and
-  `text-muted-foreground`. Change a token there and every component follows.
-- **`className` is merged, not appended in order.** Components pass it through `cn()` from
-  `client/src/lib/utils.js`, so `<Card className="max-w-sm">` wins over the component's own
-  classes. Use utilities for layout; leave variants to the component's `variant` prop.
-
-```jsx
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { toast } from 'sonner';
-
-<Card>
-  <CardHeader>
-    <CardTitle>Saved</CardTitle>
-  </CardHeader>
-  <CardContent>
-    <Button onClick={() => toast.success('It worked')}>Show a toast</Button>
-  </CardContent>
-</Card>
-```
-
-`<Toaster />` is mounted once in `client/src/main.jsx`, outside the routes, so a toast survives
-navigation. There is no `tailwind.config.js` — Tailwind 4 is configured from `index.css` — and
-the app is dark-only, with `class="dark"` on `<html>`.
-
-Component reference: <https://ui.shadcn.com/docs/components>.
-
-## Roles
-
-`users.role` defaults to `user` and has no check constraint — the set of roles is a product
-decision, so define it when you know it. `requireUser('admin')` already rejects anyone else.
-To promote an account:
-
-```sql
-update users set role = 'admin' where email = 'you@example.com';
-```
-
-## Adding your first resource
-
-1. Write `migrations/002_your_thing.sql`.
-2. Add `src/routes/yourThing.js` using `Router()`, `requireUser()` and `query()` from `../db.js`.
-3. Mount it in `src/server.js` beside `/api/auth`.
-4. Add a page in `client/src/pages`, a route for it in `client/src/App.jsx`, and call the API
-   through `api()` from `@/lib/api`.
-
-Anything that counts, caps or allocates needs a lock — a plain read-then-write will race:
-
-```js
-import { withTransaction } from '../db.js';
-
-await withTransaction(async (client) => {
-  const { rows } = await client.query('select capacity from things where id = $1 for update', [id]);
-  // count, compare, insert — all on the same client, inside this transaction
-});
-```
-
-## Linting
-
-```bash
-npm run lint
-```
-
-ESLint 9's flat config lives in `eslint.config.js`. It covers `client/`, `src/`, `scripts/` and
-`test/`, follows the recommended rules, and adds the React hooks rules to `client/`:
-
-- `react-hooks/rules-of-hooks` — a hook called conditionally, in a loop, or after an early return.
-- `react-hooks/exhaustive-deps` — a `useEffect`/`useMemo`/`useCallback` list missing a value it
-  reads, which is the usual cause of a value that never updates.
-
-Both are errors, so a pull request that mixes them up goes red. If a dependency really must be
-left out, disable that one line with a comment saying why rather than weakening the rule:
-
-```js
-// eslint-disable-next-line react-hooks/exhaustive-deps -- reconnect only when the room changes
-useEffect(() => connect(room), [room]);
-```
-
-`no-unused-vars` treats a leading underscore as deliberate (`(_req, res)`), and `public/` is
-ignored because it is generated.
-
-`.githooks/pre-push` runs `npm run lint` and aborts the push when it fails. `npm install` turns
-it on for a clone through the `prepare` script (`git config core.hooksPath .githooks`);
-`git push --no-verify` skips it. Treat it as a courtesy, not enforcement — GitHub only enforces
-required status checks on private repositories on a paid plan, so if the gate has to be real,
-make the repository public (branch protection is free there) or move it to a Team or Enterprise
-organization; a GitHub Education account gives student teams that for free.
-
-## Tests
-
-```bash
-npm test
-```
-
-`npm test` builds the client first (the `pretest` script), then runs `test/smoke.test.mjs`.
-That test boots PGlite (real Postgres compiled to WebAssembly) inside the test process, exposes
-it on a TCP port, then runs `scripts/migrate.js` and `src/server.js` against it unmodified. It
-checks the migration, sign-up, sign-in, the session guard, sign-out, the database constraints,
-and that Express serves the built bundle and the client routes. No Postgres install and no
-running server needed.
-
-If port `55433` or `3134` is taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
-
-| Job | What it proves |
+| Variable | Purpose |
 |---|---|
-| `lint` | ESLint passes, including the React hooks rules; everything else waits on it |
-| `test` | the client builds and the whole smoke test passes, on Node 20, 22 and 24 |
-| `postgres` | `npm run migrate` applies to a real Postgres 16 server, and a second run changes nothing |
-| `build` (push to `main`) | the production bundle uploads as the `client-build` artifact |
+| `DATABASE_URL` | any Postgres 14+, or the PGlite URL from `npm run db` |
+| `PORT` | API port; defaults to 3000 and must not conflict with Postgres |
+| `COOKIE_SECURE` | set to `true` only when serving over HTTPS |
+| `GEMINI_API_KEY` | optional. Enables the model-backed assistant. Read on the server only |
+| `GEMINI_MODEL` | defaults to `gemini-2.0-flash` |
 
-A pull request that breaks the build, the tests, a migration or a supported Node version fails
-before it reaches `main`. Neither job needs a secret, and `npm ci` fails when
-`package-lock.json` is out of step with `package.json`.
+Without a Gemini key the assistant still answers questions about the schedule, registrations,
+check-ins, budget and venues — it says which source answered, so nothing pretends to be a model.
 
-**Deploying.** The workflow stops at the artifact: there is no host configured yet. Add your
-host's deploy action as the last step of the `build` job and keep its token in
-Settings → Secrets → Actions. Then protect `main` and require the `test`, `postgres` and
-`build` checks.
+## How the pieces fit
+
+**Realtime.** `src/realtime.js` keeps an open `text/event-stream` connection per signed-in
+organizer. Every mutation calls `broadcastAnalytics()`, which recomputes the snapshot in
+`src/analytics.js` and pushes it to every open dashboard. The check-in path also publishes a
+`checkin` frame that the door desk and event page listen for, so the feed fills in without a
+refresh. A heartbeat frame keeps proxies from closing an idle stream.
+
+**QR attendance.** A ticket code is eight characters from an unambiguous alphabet. The ticket page
+renders it as a QR produced by the server (never in the browser). The door desk can scan it with
+the camera (`jsqr`) or accept it typed; one endpoint decides whether the scan is a check-in or a
+check-out, so staff never have to switch modes.
+
+**Capacity.** `createRegistration()` locks the event row, counts the seats taken and inserts, all
+in one transaction, so two people clicking at once cannot both take the last seat. Cancelling a
+place promotes the longest-waiting person and notifies them.
+
+## Layout
+
+```
+client/src
+  components/ui      shadcn/ui primitives, themed in client/src/index.css
+  components         app shell, ticket card, charts, attendee and budget tables, door desk
+  pages              sign-in, dashboard, events, event detail, venues, attendees,
+                     door desk, reports, team, notifications, assistant, tickets
+  lib                api client, session context, fetching hooks, formatting
+src
+  routes             auth, events, registrations, venues, analytics, notifications, users, assistant
+  analytics.js       the snapshot the dashboard and the stream share
+  realtime.js        SSE hub
+  notify.js          notification rows and the broadcast helper
+  registrations.js   registration, capacity and waitlist rules
+migrations           numbered SQL, applied once each by scripts/migrate.js
+scripts              migrate, seed, dev database
+```
+
+## Design
+
+Paper stock, ink and two risograph inks — cobalt for action, rose for "live now". Structure comes
+from hairline rules and an editorial grid rather than floating cards, and the ticket stub (punched
+notches, a dashed perforation, a date block) is the one repeating motif. Type is Bricolage
+Grotesque for display, Instrument Sans for the interface, and JetBrains Mono only for codes and
+figures. Every colour and radius is a token in `client/src/index.css`; components never carry raw
+hex values.
+
+## Checks
+
+```bash
+npm run lint     # ESLint, including the React hooks rules
+npm test         # builds the client, then runs test/smoke.test.mjs against real Postgres
+```
+
+`npm test` boots PGlite inside the test process, exposes it on a TCP port, runs `scripts/migrate.js`
+and `src/server.js` unmodified, then walks accounts, roles, venues, events, the agenda, budget,
+registration, the waitlist, QR generation, scanning, notifications, analytics, the assistant and
+the database constraints. No Postgres install and no running server needed.
+
+If ports `55433` or `3134` are taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
 
 ## Deliberately not included
 
-No domain tables, no seed data, no demo accounts, no realtime, no email, no deployment config.
-Each of those is a decision you get to make, and the schema should follow from it rather than
-from a template.
+No email delivery — notifications are in-app only. No payments. No file uploads. The camera
+scanner needs a secure context, so it works on `localhost` and over HTTPS but not on a plain-HTTP
+LAN address; typing the ticket code always works.

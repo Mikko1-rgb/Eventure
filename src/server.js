@@ -4,6 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import authRoutes from './routes/auth.js';
+import eventRoutes from './routes/events.js';
+import registrationRoutes from './routes/registrations.js';
+import venueRoutes from './routes/venues.js';
+import analyticsRoutes from './routes/analytics.js';
+import notificationRoutes from './routes/notifications.js';
+import userRoutes from './routes/users.js';
+import assistantRoutes from './routes/assistant.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -12,11 +19,13 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(here, '..', 'public')));
 
 app.use('/api/auth', authRoutes);
-
-// Mount your own routers here, following the same shape as the auth router:
-//
-//   import thingRoutes from './routes/things.js';
-//   app.use('/api/things', thingRoutes);
+app.use('/api/events', eventRoutes);
+app.use('/api/registrations', registrationRoutes);
+app.use('/api/venues', venueRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/assistant', assistantRoutes);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown API endpoint' }));
 
@@ -47,6 +56,6 @@ app.use((err, req, res, _next) => {
 });
 
 const port = Number(process.env.PORT ?? 3000);
-app.listen(port, '127.0.0.1', () => {
-  console.log(`Server running at http://127.0.0.1:${port}`);
+app.listen(port, '0.0.0.0', () => {
+  console.log(`Server running at http://0.0.0.0:${port}`);
 });

@@ -4,8 +4,9 @@ import { hashPassword, verifyPassword, createSession, destroySession, requireUse
 
 const router = Router();
 
-// New accounts always take the schema default role. Promoting an account is a
-// deliberate act you perform yourself — see the README.
+// The very first account to exist owns the workspace, so a fresh install has an
+// organizer without a manual database edit. Every later account starts as a
+// regular user; an admin promotes people from the Team page.
 router.post('/register', async (req, res) => {
   const { email, password, fullName } = req.body ?? {};
 
@@ -22,11 +23,14 @@ router.post('/register', async (req, res) => {
     return res.status(409).json({ error: 'That email is already registered' });
   }
 
+  const { rows: existingCount } = await query('select count(*)::int as count from users');
+  const role = existingCount[0].count === 0 ? 'admin' : 'user';
+
   const { rows } = await query(
-    `insert into users (email, password_hash, full_name)
-     values ($1, $2, $3)
+    `insert into users (email, password_hash, full_name, role)
+     values ($1, $2, $3, $4)
      returning id, email, full_name, role`,
-    [normalisedEmail, hashPassword(String(password)), String(fullName).trim()],
+    [normalisedEmail, hashPassword(String(password)), String(fullName).trim(), role],
   );
 
   await createSession(res, rows[0].id);

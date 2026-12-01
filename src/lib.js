@@ -1,0 +1,47 @@
+import crypto from 'node:crypto';
+
+export function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+export function slugify(value) {
+  const base = String(value ?? '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return base || 'event';
+}
+
+// A short, human-readable code that a printed badge or a phone can carry.
+export function ticketCode() {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let out = '';
+  for (const byte of bytes) out += alphabet[byte % alphabet.length];
+  return `EVT-${out}`;
+}
+
+export function toInt(value, fallback = 0) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export function requireFields(body, fields) {
+  const missing = fields.filter((field) => body?.[field] === undefined || body?.[field] === null || body?.[field] === '');
+  if (missing.length > 0) throw httpError(400, `Missing required field${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`);
+}
+
+export function parseDate(value, label) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw httpError(400, `${label} is not a valid date`);
+  return date;
+}
+
+export const EVENT_STATUSES = ['draft', 'published', 'live', 'completed', 'cancelled'];
+export const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
+export const BUDGET_CATEGORIES = ['venue', 'catering', 'av', 'marketing', 'staffing', 'logistics', 'other'];
+export const EVENT_CATEGORIES = ['conference', 'workshop', 'meetup', 'festival', 'concert', 'expo', 'sports', 'other'];

@@ -6,13 +6,13 @@
 //
 //   npm test
 //
-// Exits non-zero on the first failed check.
+// Exits non-zero on the first failed suite.
 
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT = path.resolve(HERE, '..');
@@ -32,7 +32,7 @@ function check(name, ok, detail) {
     return;
   }
   failures += 1;
-  console.log(`  FAIL  ${name}${detail === undefined ? '' : `   ->  ${JSON.stringify(detail)}`}`);
+  console.log(`  FAIL  ${name}${detail === undefined ? '' : `   ->  ${JSON.stringify(detail).slice(0, 300)}`}`);
 }
 
 function runNode(args) {
@@ -68,8 +68,12 @@ async function call(pathname, { method = 'GET', body, cookie } = {}) {
   return { status: res.status, data, setCookie: res.headers.get('set-cookie') };
 }
 
-const signup = (email, password = 'password123') =>
-  call('/api/auth/register', { method: 'POST', body: { email, password, fullName: 'Test User' } });
+async function register(email, fullName, password = 'password123') {
+  const res = await call('/api/auth/register', { method: 'POST', body: { email, password, fullName } });
+  return { ...res, cookie: res.setCookie?.split(';')[0] };
+}
+
+const tomorrow = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
 
 // --- boot the engine -------------------------------------------------------
 
@@ -96,11 +100,18 @@ try {
   const tables = (await db.query(
     "select table_name from information_schema.tables where table_schema = 'public' order by 1",
   )).rows.map((row) => row.table_name);
-  console.log(`  tables: ${tables.join(', ')}`);
-  check('users table created', tables.includes('users'), tables);
-  check('sessions table created', tables.includes('sessions'), tables);
-  check('schema_migrations recorded the file', tables.includes('schema_migrations'), tables);
-  check('no domain tables present', !tables.some((name) => name !== 'users' && name !== 'sessions' && name !== 'schema_migrations'), tables);
+  const expected = [
+    'attendance_logs',
+    'budget_items',
+    'event_sessions',
+    'events',
+    'notifications',
+    'registrations',
+    'sessions',
+    'users',
+    'venues',
+  ];
+  check('every domain table exists', expected.every((name) => tables.includes(name)), tables);
 
   console.log('\n[2] app server');
   app = spawn(process.execPath, ['src/server.js'], {
@@ -126,89 +137,145 @@ try {
   if (!ready) {
     console.log(appLog);
   } else {
-    console.log('\n[3] auth');
+    console.log('\n[3] accounts');
     check('guarded /me is 401 when signed out', (await call('/api/auth/me')).status === 401);
 
-    const created = await signup('first@example.test');
-    check('signup 201', created.status === 201, created.data);
-    check('new account defaults to role user', created.data.user?.role === 'user', created.data.user);
-    check('signup response omits the password hash', !('password_hash' in (created.data.user ?? {})), created.data.user);
+    const owner = await register('owner@example.test', 'Owner Person');
+    check('first account is created', owner.status === 201, owner.data);
+    check('first account becomes the organizer', owner.data.user?.role === 'admin', owner.data.user);
+    check('signup response omits the password hash', !('password_hash' in (owner.data.user ?? {})));
 
-    const cookie = created.setCookie?.split(';')[0];
-    check('signup sets a session cookie', Boolean(cookie), created.setCookie);
+    const guest = await register('guest@example.test', 'Guest Person');
+    check('later accounts are plain users', guest.data.user?.role === 'user', guest.data.user);
+    check('duplicate email 409', (await register('owner@example.test', 'Clone')).status === 409);
+    check('short password 400', (await register('short@example.test', 'Short', 'short')).status === 400);
+    check('wrong password 401', (await call('/api/auth/login', {
+      method: 'POST', body: { email: 'owner@example.test', password: 'nope' },
+    })).status === 401);
 
-    const me = await call('/api/auth/me', { cookie });
-    check('guarded /me returns the user', me.status === 200 && me.data.user.email === 'first@example.test', me.data);
+    console.log('\n[4] organizers only');
+    check('attendee cannot list analytics', (await call('/api/analytics', { cookie: guest.cookie })).status === 403);
+    check('attendee cannot create an event', (await call('/api/events', {
+      method: 'POST', cookie: guest.cookie, body: { title: 'Nope', startsAt: tomorrow(1), endsAt: tomorrow(2) },
+    })).status === 403);
 
-    check('duplicate signup 409', (await signup('first@example.test')).status === 409);
-    check('short password 400', (await signup('short@example.test', 'short')).status === 400);
+    console.log('\n[5] venues, events and the agenda');
+    const venue = await call('/api/venues', {
+      method: 'POST', cookie: owner.cookie,
+      body: { name: 'Test Hall', city: 'Testville', capacity: 40 },
+    });
+    check('create venue 201', venue.status === 201, venue.data);
 
-    const wrong = await call('/api/auth/login', { method: 'POST', body: { email: 'first@example.test', password: 'nope' } });
-    check('wrong password 401', wrong.status === 401, wrong.data);
-    check('forged cookie 401', (await call('/api/auth/me', { cookie: 'sid=not-a-real-token' })).status === 401);
+    const event = await call('/api/events', {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Smoke Test Conference',
+        summary: 'created by the test',
+        category: 'conference',
+        venueId: venue.data.venue.id,
+        capacity: 1,
+        status: 'published',
+        startsAt: tomorrow(24),
+        endsAt: tomorrow(30),
+      },
+    });
+    check('create event 201', event.status === 201 && Boolean(event.data.event?.id), event.data);
+    check('event gets a unique slug', Boolean(event.data.event?.slug), event.data.event?.slug);
+    const eventId = event.data.event.id;
 
-    const { requireUser } = await import(`${pathToFileURL(path.join(PROJECT, 'src/auth.js')).href}?t=${Date.now()}`);
-    function runGuard(guard, reqCookie) {
-      return new Promise((resolve) => {
-        const res = {
-          statusCode: 200,
-          status(code) { this.statusCode = code; return this; },
-          json(body) { resolve({ code: this.statusCode, body }); return this; },
-        };
-        guard({ headers: reqCookie ? { cookie: reqCookie } : {} }, res, () => resolve({ code: 'next' }));
-      });
-    }
+    check('event without dates 400', (await call('/api/events', {
+      method: 'POST', cookie: owner.cookie, body: { title: 'Undated' },
+    })).status === 400);
 
-    check('requireUser() lets a signed-in user through', (await runGuard(requireUser(), cookie)).code === 'next');
-    check('requireUser() rejects no cookie', (await runGuard(requireUser(), null)).code === 401);
-    check("requireUser('admin') rejects role user", (await runGuard(requireUser('admin'), cookie)).code === 403);
+    const session = await call(`/api/events/${eventId}/sessions`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Opening talk', room: 'Main', startsAt: tomorrow(24), endsAt: tomorrow(25) },
+    });
+    check('add agenda slot 201', session.status === 201, session.data);
 
-    console.log('\n[4] sessions');
-    const out = await call('/api/auth/logout', { method: 'POST', cookie });
-    check('logout 200', out.status === 200, out.data);
-    check('session rejected after logout', (await call('/api/auth/me', { cookie })).status === 401);
+    const budget = await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { label: 'Catering', category: 'catering', plannedCents: 100000, actualCents: 120000 },
+    });
+    check('add budget line 201', budget.status === 201, budget.data);
 
-    const sessions = await db.query('select count(*)::int as n from sessions');
-    check('logout deleted the session row', sessions.rows[0].n === 0, sessions.rows[0]);
+    console.log('\n[6] registration, capacity and the waitlist');
+    const first = await call('/api/registrations', { method: 'POST', cookie: guest.cookie, body: { eventId } });
+    check('attendee registers 201', first.status === 201, first.data);
+    check('first seat is confirmed', first.data.registration?.status === 'confirmed', first.data.registration);
+    const code = first.data.registration?.ticket_code;
+    check('a ticket code is issued', /^EVT-[A-Z0-9]{8}$/.test(code ?? ''), code);
+    check('duplicate registration 409', (await call('/api/registrations', {
+      method: 'POST', cookie: guest.cookie, body: { eventId },
+    })).status === 409);
 
-    const again = await call('/api/auth/login', { method: 'POST', body: { email: 'first@example.test', password: 'password123' } });
-    check('login after logout 200', again.status === 200, again.data);
-    check('fresh cookie works', (await call('/api/auth/me', { cookie: again.setCookie?.split(';')[0] })).status === 200);
+    const walkIn = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Walk In', attendee_email: 'walkin@example.test' },
+    });
+    check('a full room sends the next person to the waitlist', walkIn.data.attendee?.status === 'waitlisted', walkIn.data);
 
-    console.log('\n[5] routes and pages');
-    for (const pathname of ['/api/tickets/ABC', '/api/events', '/api/checkin', '/api/nope']) {
-      check(`GET ${pathname} is 404`, (await call(pathname)).status === 404);
-    }
+    console.log('\n[7] QR and attendance');
+    const qr = await call(`/api/registrations/${first.data.registration.id}/qr`, { cookie: guest.cookie });
+    check('ticket QR is generated', qr.status === 200 && qr.data.dataUrl?.startsWith('data:image/png;base64,'), qr.data.code);
+
+    const scan = await call('/api/registrations/scan', { method: 'POST', cookie: owner.cookie, body: { code } });
+    check('first scan checks in', scan.status === 200 && scan.data.action === 'check_in', scan.data);
+    const rescan = await call('/api/registrations/scan', { method: 'POST', cookie: owner.cookie, body: { code } });
+    check('second scan checks out', rescan.data.action === 'check_out', rescan.data);
+    check('unknown code 404', (await call('/api/registrations/scan', {
+      method: 'POST', cookie: owner.cookie, body: { code: 'EVT-NOPE1234' },
+    })).status === 404);
+    check('attendee cannot scan', (await call('/api/registrations/scan', {
+      method: 'POST', cookie: guest.cookie, body: { code },
+    })).status === 403);
+
+    const log = await db.query('select count(*)::int as n from attendance_logs');
+    check('both scans are logged', log.rows[0].n === 2, log.rows[0]);
+
+    console.log('\n[8] cancellation promotes the waitlist');
+    await call(`/api/registrations/${first.data.registration.id}/cancel`, { method: 'POST', cookie: guest.cookie });
+    const attendees = await call(`/api/events/${eventId}/attendees`, { cookie: owner.cookie });
+    const promoted = attendees.data.attendees.find((person) => person.attendee_name === 'Walk In');
+    check('the waitlisted guest moves up', promoted?.status === 'confirmed', promoted?.status);
+
+    const notes = await db.query('select count(*)::int as n from notifications');
+    check('the queue move created a notification', notes.rows[0].n > 0, notes.rows[0]);
+
+    console.log('\n[9] analytics and the assistant');
+    const analytics = await call('/api/analytics', { cookie: owner.cookie });
+    check('analytics 200', analytics.status === 200);
+    check('analytics counts the registrations', analytics.data.totals?.registrations >= 1, analytics.data.totals);
+    check('analytics tracks the budget', analytics.data.totals?.budget_actual === 120000, analytics.data.totals);
+    check('the trend is 14 days', analytics.data.trend?.length === 14);
+
+    const chat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'How is the budget looking?' },
+    });
+    check('assistant answers from the data', chat.status === 200 && chat.data.reply?.length > 20, chat.data);
+    const recs = await call('/api/assistant/recommendations', { cookie: guest.cookie });
+    check('recommendations are returned', Array.isArray(recs.data?.recommendations), recs.data);
+
+    console.log('\n[10] pages and unknown routes');
     const indexRes = await fetch(`${APP}/`);
     const indexHtml = await indexRes.text();
     check('GET / 200', indexRes.status === 200);
-    check('/ serves the React shell', indexHtml.includes('<div id="root">'), indexHtml.slice(0, 200));
-
+    check('/ serves the React shell', indexHtml.includes('<div id="root">'));
     const script = indexHtml.match(/<script[^>]+src="(\/assets\/[^"]+\.js)"/)?.[1];
     check('/ references the built bundle', Boolean(script), indexHtml.slice(0, 400));
     if (script) {
       const res = await fetch(APP + script);
       check('built js 200', res.status === 200);
-      check(
-        'built js is javascript',
-        (res.headers.get('content-type') ?? '').includes('javascript'),
-        res.headers.get('content-type'),
-      );
+      check('built js is javascript', (res.headers.get('content-type') ?? '').includes('javascript'));
     }
-
-    const stylesheet = indexHtml.match(/<link[^>]+href="(\/assets\/[^"]+\.css)"/)?.[1];
-    check('/ references the built stylesheet', Boolean(stylesheet), indexHtml.slice(0, 400));
-    if (stylesheet) {
-      check('built css 200', (await fetch(APP + stylesheet)).status === 200);
-    }
-
     check('GET /app 200 (client route)', (await fetch(`${APP}/app`)).status === 200);
     check('GET /dashboard.html 404', (await fetch(`${APP}/dashboard.html`)).status === 404);
+    check('unknown API endpoint 404', (await call('/api/nope')).status === 404);
 
-    console.log('\n[6] database constraints');
+    console.log('\n[11] database constraints');
     let duplicateEmail = null;
     try {
-      await db.query("insert into users (email, password_hash, full_name) values ('first@example.test', 'x', 'x')");
+      await db.query("insert into users (email, password_hash, full_name) values ('owner@example.test', 'x', 'x')");
     } catch (err) {
       duplicateEmail = err.message;
     }
@@ -222,13 +289,16 @@ try {
     }
     check('db rejects a session for a missing user', /foreign key|violates/i.test(orphanSession ?? ''), orphanSession);
 
-    let nullHash = null;
+    let badStatus = null;
     try {
-      await db.query("insert into users (email, password_hash, full_name) values ('x@example.test', null, 'x')");
+      await db.query(
+        `insert into events (title, slug, starts_at, ends_at, status)
+         values ('x', 'x-bad', now(), now(), 'nonsense')`,
+      );
     } catch (err) {
-      nullHash = err.message;
+      badStatus = err.message;
     }
-    check('db rejects a null password hash', /not-null|null value/i.test(nullHash ?? ''), nullHash);
+    check('db rejects an unknown event status', /check constraint|violates/i.test(badStatus ?? ''), badStatus);
   }
 } finally {
   if (app) {

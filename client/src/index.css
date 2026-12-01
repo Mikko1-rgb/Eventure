@@ -1,47 +1,68 @@
 @import 'tailwindcss';
 
-/* shadcn/ui components style themselves with the tokens below. Changing a
-   value here re-themes every component at once — don't edit the components. */
+/* Eventure — an operations desk for people who run events.
+   Three token layers: raw stock values, then semantic aliases, then the
+   shadcn/ui variables every component already reads. Re-theme here, never in
+   the components. */
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.75rem;
+  /* --- layer 1: stock and ink ------------------------------------------- */
+  --paper: #f2f0e9;
+  --paper-raised: #fbfaf6;
+  --paper-sunk: #e9e6db;
+  --ink: #17161b;
+  --ink-soft: #3c3a44;
+  --ink-faint: #6d6a75;
+  --rule: #d9d5c8;
+  --rule-strong: #bfb9a7;
+  --cobalt: #2b3fe0;
+  --cobalt-deep: #1e2fb0;
+  --rose: #f5406e;
+  --apricot: #d9781f;
+  --press: #0d6b52;
+  --rail: #17161b;
+  --rail-raised: #232129;
+  --rail-rule: #34313c;
 
-  --background: #0b0f16;
-  --foreground: #e7edf5;
-  --card: #141a23;
-  --card-foreground: #e7edf5;
-  --popover: #141a23;
-  --popover-foreground: #e7edf5;
-  --primary: #5b78e8;
-  --primary-foreground: #08101f;
-  --secondary: #1b232f;
-  --secondary-foreground: #e7edf5;
-  --muted: #1b232f;
-  --muted-foreground: #93a1b1;
-  --accent: #1b232f;
-  --accent-foreground: #e7edf5;
-  --destructive: #f85149;
-  --destructive-foreground: #08101f;
-  --border: #26303d;
-  --input: #26303d;
-  --ring: #6c8cff;
+  --radius: 0.5rem;
 
-  --chart-1: #6c8cff;
-  --chart-2: #3fb950;
-  --chart-3: #d9a521;
-  --chart-4: #a371f7;
-  --chart-5: #f85149;
+  /* --- layer 2: semantics ----------------------------------------------- */
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--paper-raised);
+  --card-foreground: var(--ink);
+  --popover: var(--paper-raised);
+  --popover-foreground: var(--ink);
+  --primary: var(--cobalt);
+  --primary-foreground: #ffffff;
+  --secondary: var(--paper-sunk);
+  --secondary-foreground: var(--ink);
+  --muted: var(--paper-sunk);
+  --muted-foreground: var(--ink-faint);
+  --accent: #e5e1d4;
+  --accent-foreground: var(--ink);
+  --destructive: #c22c48;
+  --destructive-foreground: #ffffff;
+  --border: var(--rule);
+  --input: var(--rule-strong);
+  --ring: var(--cobalt);
 
-  --sidebar: #0f141d;
-  --sidebar-foreground: #e7edf5;
-  --sidebar-primary: #5b78e8;
-  --sidebar-primary-foreground: #08101f;
-  --sidebar-accent: #1b232f;
-  --sidebar-accent-foreground: #e7edf5;
-  --sidebar-border: #26303d;
-  --sidebar-ring: #6c8cff;
+  --chart-1: var(--cobalt);
+  --chart-2: var(--rose);
+  --chart-3: var(--apricot);
+  --chart-4: var(--press);
+  --chart-5: #6b4bd6;
+
+  --sidebar: var(--rail);
+  --sidebar-foreground: #f0eee7;
+  --sidebar-primary: var(--rose);
+  --sidebar-primary-foreground: #17161b;
+  --sidebar-accent: var(--rail-raised);
+  --sidebar-accent-foreground: #f0eee7;
+  --sidebar-border: var(--rail-rule);
+  --sidebar-ring: var(--rose);
 }
 
 @theme inline {
@@ -78,27 +99,201 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --color-paper: var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-paper-sunk: var(--paper-sunk);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-cobalt: var(--cobalt);
+  --color-rose: var(--rose);
+  --color-apricot: var(--apricot);
+  --color-press: var(--press);
+  --color-rail: var(--rail);
+  --color-rail-raised: var(--rail-raised);
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 10px);
+
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Instrument Sans', ui-sans-serif, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
 
   html {
-    color-scheme: dark;
+    color-scheme: light;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
-    background-image: radial-gradient(900px 480px at 50% -15%, #16233a 0%, transparent 70%);
-    background-repeat: no-repeat;
+    font-family: var(--font-sans);
+    /* A print-desk grid, almost invisible, so the paper reads as stock. */
+    background-image:
+      linear-gradient(to right, rgba(23, 22, 27, 0.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(23, 22, 27, 0.028) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--cobalt);
+    color: #fff;
+  }
+}
+
+@layer components {
+  /* The ticket: raised stock, a dashed perforation and punched notches. Used
+     only for things that really are objects — an event, a ticket. */
+  .ticket-stub {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+
+  .ticket-perf {
+    position: relative;
+    border-top: 1px dashed var(--rule-strong);
+  }
+
+  .ticket-notch {
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    margin-top: -7px;
+    border-radius: 999px;
+    background: var(--background);
+    border: 1px solid var(--border);
+  }
+
+  .ticket-notch-left {
+    left: -8px;
+    clip-path: inset(0 0 0 50%);
+  }
+
+  .ticket-notch-right {
+    right: -8px;
+    clip-path: inset(0 50% 0 0);
+  }
+
+  /* Hairline rule that carries page structure instead of a shadow. */
+  .hairline {
+    border-top: 1px solid var(--border);
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum';
+  }
+
+  .label-xs {
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--ink-faint);
+  }
+
+  .reveal {
+    animation: reveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .pulse-dot {
+    position: relative;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--rose);
+  }
+
+  .pulse-dot::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    border: 1px solid var(--rose);
+    opacity: 0.6;
+    animation: pulse-ring 2s ease-out infinite;
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+  /* Only the ticket itself goes to paper. */
+  body * {
+    visibility: hidden;
+  }
+  .print-ticket,
+  .print-ticket * {
+    visibility: visible;
+  }
+  .print-ticket {
+    position: absolute;
+    inset: 0 auto auto 0;
+    box-shadow: none;
+    border-color: #bbb;
   }
 }

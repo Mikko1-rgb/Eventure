@@ -1,5 +1,5 @@
 {
-  "name": "node-postgres-starter",
+  "name": "eventure",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,17 +16,25 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "migrate": "node scripts/migrate.js",
     "pretest": "npm run build",
-    "test": "node test/smoke.test.mjs"
+    "test": "node test/smoke.test.mjs",
+    "db": "node scripts/dev-db.js",
+    "seed": "node scripts/seed.js",
+    "db:reset": "rm -rf .pgdata"
   },
   "dependencies": {
+    "@radix-ui/react-dialog": "^1.3.1",
+    "@radix-ui/react-dropdown-menu": "^2.2.1",
     "@radix-ui/react-label": "^2.1.17",
+    "@radix-ui/react-select": "^2.4.1",
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "express": "^5.1.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.84.0",
     "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",

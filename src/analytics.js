@@ -4,7 +4,7 @@ import { streamCount } from './realtime.js';
 // One function builds the whole dashboard, so the first paint and every live
 // update carry exactly the same shape.
 export async function analyticsSnapshot() {
-  const [totals, trend, categories, budgetByEvent, upcoming, activity, ticketTypes] = await Promise.all([
+  const [totals, trend, categories, budgetByEvent, upcoming, activity, ticketTypes, actionItems] = await Promise.all([
     query(`
       select
         (select count(*) from events)::int as events,
@@ -64,6 +64,58 @@ export async function analyticsSnapshot() {
       from registrations where status <> 'cancelled'
       group by ticket_type order by count desc
     `),
+    query(`
+      select ranked.*
+      from (
+        select actions.*,
+          row_number() over (partition by kind order by starts_at asc nulls last, event_id) as kind_rank,
+          count(*) over ()::int as total_count
+        from (
+          select e.id as event_id, e.title, 'waitlist'::text as kind, 1 as priority,
+            count(*)::int as item_count, null::int as amount_cents, e.starts_at
+          from events e
+          join registrations r on r.event_id = e.id and r.status = 'waitlisted'
+          where e.status in ('published', 'live') and e.ends_at > now() - interval '1 day'
+          group by e.id, e.title, e.starts_at
+
+          union all
+
+          select e.id, e.title, 'unpaid', 2,
+            count(*)::int, sum(b.actual_cents)::int, e.starts_at
+          from events e
+          join budget_items b on b.event_id = e.id and not b.paid and b.actual_cents > 0
+          where e.status <> 'cancelled'
+          group by e.id, e.title, e.starts_at
+
+          union all
+
+          select e.id, e.title, 'draft', 3, 0::int, null::int, e.starts_at
+          from events e
+          where e.status = 'draft' and e.ends_at > now()
+
+          union all
+
+          select e.id, e.title, 'venue', 4, 0::int, null::int, e.starts_at
+          from events e
+          where e.status in ('published', 'live')
+            and e.starts_at > now() - interval '1 day'
+            and e.venue_id is null
+
+          union all
+
+          select e.id, e.title, 'capacity', 5, 0::int, null::int, e.starts_at
+          from events e
+          join venues v on v.id = e.venue_id
+          where e.status in ('published', 'live')
+            and e.starts_at > now() - interval '1 day'
+            and v.capacity > 0
+            and e.capacity > v.capacity
+        ) actions
+      ) ranked
+      where kind_rank <= 4
+      order by priority, starts_at asc
+      limit 10
+    `),
   ]);
 
   const t = totals.rows[0];
@@ -79,6 +131,7 @@ export async function analyticsSnapshot() {
     upcoming: upcoming.rows,
     activity: activity.rows,
     ticketTypes: ticketTypes.rows,
+    actionItems: actionItems.rows,
     streams: streamCount(),
     generatedAt: new Date().toISOString(),
   };

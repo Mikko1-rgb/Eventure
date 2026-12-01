@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
-import { relative } from '@/lib/format';
+import { relative, statusLabel, statusTone } from '@/lib/format';
 import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
@@ -36,9 +36,12 @@ const ACTION_META = {
 
 export default function CheckinPanel({ eventId = null }) {
   const [code, setCode] = useState('');
+  const [guestSearch, setGuestSearch] = useState('');
+  const [debouncedGuestSearch, setDebouncedGuestSearch] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [checkingInId, setCheckingInId] = useState(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [kioskMode, setKioskMode] = useState(true);
@@ -48,6 +51,18 @@ export default function CheckinPanel({ eventId = null }) {
   const initialFeed = useApi(
     eventId ? `/api/registrations/attendance?eventId=${encodeURIComponent(eventId)}&limit=8` : '/api/registrations/attendance?limit=8',
   );
+  const guestSearchParams = new URLSearchParams({ q: debouncedGuestSearch, limit: '8' });
+  if (eventId) guestSearchParams.set('eventId', eventId);
+  const guestLookup = useApi(
+    debouncedGuestSearch.length >= 2 ? `/api/registrations/all?${guestSearchParams.toString()}` : null,
+  );
+  const guestSearchPending = guestSearch.trim() !== debouncedGuestSearch || guestLookup.loading;
+  const guestMatches = guestLookup.data?.registrations ?? [];
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedGuestSearch(guestSearch.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [guestSearch]);
 
   useEffect(() => {
     const entries = initialFeed.data?.entries;
@@ -163,6 +178,36 @@ export default function CheckinPanel({ eventId = null }) {
     [eventId, kioskMode, playTone],
   );
 
+  async function checkInGuest(guest) {
+    if (pending || checkingInId) return;
+    setCheckingInId(guest.id);
+    setPending(true);
+    scanLockRef.current = true;
+    setError('');
+    try {
+      const data = await api('/api/registrations/scan', {
+        method: 'POST',
+        body: {
+          code: guest.ticket_code,
+          method: 'manual',
+          mode: 'entry',
+          ...(eventId ? { eventId } : {}),
+        },
+      });
+      setResult({ ...data, stamp: Date.now() });
+      playTone(data.action === 'already_in' ? 'already_in' : 'success');
+      guestLookup.reload();
+    } catch (err) {
+      setResult(null);
+      setError(err.message);
+      playTone('error');
+    } finally {
+      setCheckingInId(null);
+      setPending(false);
+      scanLockRef.current = false;
+    }
+  }
+
   useEffect(() => {
     submitCodeRef.current = submitCode;
   }, [submitCode]);
@@ -257,6 +302,66 @@ export default function CheckinPanel({ eventId = null }) {
               : 'In / Out mode: first scan checks a guest in, the next scan checks them out.'}
           </p>
         </form>
+
+        <section className="mt-5 border-t pt-4">
+          <label htmlFor="guest-lookup" className="text-sm font-medium">
+            Find a guest by name or email
+          </label>
+          <Input
+            id="guest-lookup"
+            className="mt-2"
+            value={guestSearch}
+            onChange={(event) => setGuestSearch(event.target.value)}
+            placeholder="Type at least 2 characters"
+            autoComplete="off"
+          />
+          {guestSearch.trim().length >= 2 && (
+            <div className="mt-2">
+              {guestSearchPending ? (
+                <p className="py-2 text-xs text-muted-foreground">Searching guests…</p>
+              ) : guestLookup.error ? (
+                <p className="py-2 text-xs text-destructive">{guestLookup.error.message}</p>
+              ) : guestMatches.length === 0 ? (
+                <p className="py-2 text-xs text-muted-foreground">No matching guests.</p>
+              ) : (
+                <ul className="divide-y rounded-md border">
+                  {guestMatches.map((guest) => {
+                    const checkedIn = Boolean(guest.checked_in_at && !guest.checked_out_at);
+                    const eligible = ['confirmed', 'pending'].includes(guest.status) && !checkedIn;
+                    return (
+                      <li key={guest.id} className="flex items-center gap-3 px-3 py-2">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{guest.attendee_name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {guest.attendee_email}{!eventId && guest.event_title ? ` · ${guest.event_title}` : ''}
+                          </span>
+                        </span>
+                        <Badge variant={statusTone[guest.status] ?? 'muted'}>
+                          {checkedIn ? 'Checked in' : statusLabel[guest.status] ?? guest.status}
+                        </Badge>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={eligible ? 'outline' : 'ghost'}
+                          disabled={!eligible || checkingInId !== null || pending}
+                          onClick={() => checkInGuest(guest)}
+                        >
+                          {checkingInId === guest.id
+                            ? 'Checking…'
+                            : checkedIn
+                              ? 'Checked in'
+                              : guest.status === 'waitlisted' || guest.status === 'cancelled'
+                                ? statusLabel[guest.status]
+                                : 'Check in'}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {cameraOn ? (

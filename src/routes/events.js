@@ -9,6 +9,15 @@ import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistP
 
 const router = Router();
 
+function parseCapacity(value, label, fallback = null) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const capacity = Number(value);
+  if (!Number.isSafeInteger(capacity) || capacity < 0) {
+    throw httpError(400, `${label} must be a whole number zero or more`);
+  }
+  return capacity;
+}
+
 const EVENT_COLUMNS = `
   e.*,
   v.name as venue_name, v.city as venue_city, v.capacity as venue_capacity,
@@ -65,8 +74,11 @@ router.get('/:id', requireUser(), async (req, res) => {
   if (!event) throw httpError(404, 'Event not found');
   if (event.status === 'draft' && !isOrganizerRole(req.user.role)) throw httpError(404, 'Event not found');
 
+  const sessionFields = isOrganizerRole(req.user.role)
+    ? 'id, event_id, title, starts_at, ends_at, room, speaker, capacity, notes, created_at'
+    : 'id, event_id, title, starts_at, ends_at, room, speaker, created_at';
   const [sessions, budget, mine, attendance] = await Promise.all([
-    query('select * from event_sessions where event_id = $1 order by starts_at', [event.id]),
+    query(`select ${sessionFields} from event_sessions where event_id = $1 order by starts_at`, [event.id]),
     query('select * from budget_items where event_id = $1 order by created_at', [event.id]),
     query(
       `select * from registrations where event_id = $1 and user_id = $2 and status <> 'cancelled'
@@ -109,7 +121,7 @@ router.post('/', requireUser('admin'), async (req, res) => {
       req.user.id,
       startsAt,
       endsAt,
-      toInt(body.capacity, 100),
+      parseCapacity(body.capacity, 'Event capacity', 100),
       EVENT_STATUSES.includes(body.status) ? body.status : 'draft',
       body.accent ?? 'indigo',
     ],
@@ -118,11 +130,76 @@ router.post('/', requireUser('admin'), async (req, res) => {
   res.status(201).json({ event: rows[0] });
 });
 
+router.post('/:id/duplicate', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  requireFields(body, ['title', 'startsAt', 'endsAt']);
+  const title = String(body.title).trim();
+  if (!title || title.length > 160) throw httpError(400, 'Enter a title up to 160 characters');
+  const startsAt = parseDate(body.startsAt, 'Start');
+  const endsAt = parseDate(body.endsAt, 'End');
+  if (endsAt <= startsAt) throw httpError(400, 'The end has to come after the start');
+
+  const slug = `${slugify(title)}-${crypto.randomBytes(3).toString('hex')}`;
+  const result = await withTransaction(async (client) => {
+    const { rows: sourceRows } = await client.query('select * from events where id = $1 for share', [req.params.id]);
+    const source = sourceRows[0];
+    if (!source) throw httpError(404, 'Event not found');
+
+    const { rows } = await client.query(
+      `insert into events
+         (title, slug, summary, description, category, venue_id, organizer_id,
+          starts_at, ends_at, capacity, status, accent)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11)
+       returning *`,
+      [
+        title,
+        slug,
+        source.summary,
+        source.description,
+        source.category,
+        source.venue_id,
+        req.user.id,
+        startsAt,
+        endsAt,
+        source.capacity,
+        source.accent,
+      ],
+    );
+    const event = rows[0];
+
+    const { rowCount: clonedSessions } = await client.query(
+      `insert into event_sessions
+         (event_id, title, starts_at, ends_at, room, speaker, capacity, notes)
+       select $1,
+         title,
+         $2::timestamptz + (starts_at - $3::timestamptz),
+         $2::timestamptz + (ends_at - $3::timestamptz),
+         room, speaker, capacity, notes
+       from event_sessions
+       where event_id = $4`,
+      [event.id, startsAt, source.starts_at, source.id],
+    );
+    const { rowCount: clonedBudgetItems } = await client.query(
+      `insert into budget_items
+         (event_id, label, category, planned_cents, actual_cents, paid, notes)
+       select $1, label, category, planned_cents, 0, false, null
+       from budget_items
+       where event_id = $2 and planned_cents > 0`,
+      [event.id, source.id],
+    );
+
+    return { event, clonedSessions, clonedBudgetItems };
+  });
+
+  await broadcastAnalytics();
+  res.status(201).json(result);
+});
+
 router.patch('/:id', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
   const hasVenueId = Object.hasOwn(body, 'venueId');
   const venueId = body.venueId || null;
-  const capacity = body.capacity === undefined ? null : toInt(body.capacity, 0);
+  const capacity = body.capacity === undefined ? null : parseCapacity(body.capacity, 'Event capacity');
 
   const { event, promoted } = await withTransaction(async (client) => {
     const { rows: existingRows } = await client.query(
@@ -272,6 +349,7 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
   const startsAt = parseDate(body.startsAt, 'Session start');
   const endsAt = parseDate(body.endsAt, 'Session end');
   if (endsAt <= startsAt) throw httpError(400, 'The session end has to come after its start');
+  const capacity = parseCapacity(body.capacity, 'Room capacity');
 
   const { rows } = await query(
     `insert into event_sessions (event_id, title, starts_at, ends_at, room, speaker, capacity, notes)
@@ -283,7 +361,7 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
       endsAt,
       body.room ?? null,
       body.speaker ?? null,
-      body.capacity === undefined || body.capacity === null || body.capacity === '' ? null : toInt(body.capacity, null),
+      capacity,
       body.notes ?? null,
     ],
   );
@@ -305,8 +383,7 @@ router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
   if (nextEnd <= nextStart) throw httpError(400, 'The session end has to come after its start');
 
   const hasCapacity = Object.hasOwn(body, 'capacity');
-  const capacity =
-    body.capacity === undefined || body.capacity === null || body.capacity === '' ? null : toInt(body.capacity, null);
+  const capacity = parseCapacity(body.capacity, 'Room capacity');
 
   const { rows } = await query(
     `update event_sessions set

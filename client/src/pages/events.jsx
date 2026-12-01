@@ -16,6 +16,7 @@ const STATUS_FILTERS = [
   ['published', 'Published'],
   ['live', 'Live'],
   ['completed', 'Completed'],
+  ['cancelled', 'Cancelled'],
 ];
 
 export default function EventsPage() {

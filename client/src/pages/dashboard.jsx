@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Plus, ScanLine, TrendingUp } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CalendarDays, CircleDollarSign, MapPin, Plus, ScanLine, TrendingUp, Users } from 'lucide-react';
 
 import {
   BarList,
@@ -18,6 +18,26 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { useApi, useAnalyticsStream } from '@/lib/hooks';
 import { compact, money, relative } from '@/lib/format';
+
+const ACTION_TYPES = {
+  waitlist: { label: 'Waitlist', icon: Users, tab: 'attendees' },
+  unpaid: { label: 'Unpaid invoices', icon: CircleDollarSign, tab: 'budget' },
+  draft: { label: 'Draft event', icon: CalendarDays, tab: null },
+  venue: { label: 'Venue needed', icon: MapPin, tab: null },
+  capacity: { label: 'Venue capacity', icon: AlertTriangle, tab: null },
+};
+
+function actionSummary(item) {
+  if (item.kind === 'waitlist') {
+    return `${item.item_count} guest${item.item_count === 1 ? '' : 's'} waiting for a seat`;
+  }
+  if (item.kind === 'unpaid') {
+    return `${item.item_count} open invoice${item.item_count === 1 ? '' : 's'} · ${money(item.amount_cents)} due`;
+  }
+  if (item.kind === 'draft') return 'Not visible to guests yet';
+  if (item.kind === 'venue') return 'Choose a venue before event day';
+  return 'Event capacity exceeds the venue limit';
+}
 
 export default function DashboardPage() {
   const initial = useApi('/api/analytics');
@@ -52,6 +72,8 @@ export default function DashboardPage() {
   if (!snapshot) return null;
 
   const { totals, trend, categories, budgetByEvent, upcoming, activity } = snapshot;
+  const actionItems = snapshot.actionItems ?? [];
+  const actionTotal = actionItems[0]?.total_count ?? 0;
   const live = upcoming.find((event) => event.status === 'live');
   const recent = activity.slice(0, 6);
 
@@ -138,6 +160,54 @@ export default function DashboardPage() {
           },
         ]}
       />
+
+      <section className="mt-6 overflow-hidden rounded-lg border bg-card">
+        <header className="flex items-center justify-between border-b px-4 py-3">
+          <div>
+            <h2 className="text-sm font-semibold">Needs your attention</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">The next few things to keep your events on track.</p>
+          </div>
+          <Badge variant={actionTotal ? 'apricot' : 'press'}>
+            {actionTotal ? `${actionTotal} open` : 'All clear'}
+          </Badge>
+        </header>
+        {actionTotal === 0 ? (
+          <p className="px-4 py-5 text-sm text-muted-foreground">No urgent event, venue, or payment issues right now.</p>
+        ) : (
+          <>
+            <ul className="divide-y">
+              {actionItems.map((item) => {
+                const action = ACTION_TYPES[item.kind];
+                const Icon = action.icon;
+                const tab = action.tab ? `?tab=${action.tab}` : '';
+                return (
+                  <li key={`${item.kind}-${item.event_id}`}>
+                    <Link
+                      to={`/app/events/${item.event_id}${tab}`}
+                      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent"
+                    >
+                      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-apricot/10 text-apricot">
+                        <Icon className="size-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{item.title}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{actionSummary(item)}</span>
+                      </span>
+                      <Badge variant="outline" className="hidden sm:inline-flex">{action.label}</Badge>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            {actionTotal > actionItems.length && (
+              <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+                Showing the highest-priority {actionItems.length} of {actionTotal} open items.
+              </p>
+            )}
+          </>
+        )}
+      </section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.55fr_1fr]">
         <section className="rounded-lg border bg-card">

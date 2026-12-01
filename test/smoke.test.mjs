@@ -249,6 +249,12 @@ try {
       body: { name: 'Test Hall', city: 'Testville', capacity: 40 },
     });
     check('create venue 201', venue.status === 201, venue.data);
+    check('negative venue capacity is rejected', (await call(`/api/venues/${venue.data.venue.id}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { capacity: -1 },
+    })).status === 400);
+    check('negative venue hourly rate is rejected', (await call(`/api/venues/${venue.data.venue.id}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { hourlyRateCents: -1 },
+    })).status === 400);
 
     const event = await call('/api/events', {
       method: 'POST', cookie: owner.cookie,
@@ -273,19 +279,38 @@ try {
 
     const session = await call(`/api/events/${eventId}/sessions`, {
       method: 'POST', cookie: owner.cookie,
-      body: { title: 'Opening talk', room: 'Main', startsAt: tomorrow(24), endsAt: tomorrow(25) },
+      body: {
+        title: 'Opening talk',
+        room: 'Main',
+        startsAt: tomorrow(24),
+        endsAt: tomorrow(25),
+        capacity: 45,
+        notes: 'Keep the east aisle clear.',
+      },
     });
     check('add agenda slot 201', session.status === 201, session.data);
+    check('negative room capacity is rejected', (await call(`/api/events/${eventId}/sessions`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Bad room', startsAt: tomorrow(24), endsAt: tomorrow(25), capacity: -1 },
+    })).status === 400);
 
     const editedSession = await call(`/api/events/sessions/${session.data.session.id}`, {
       method: 'PATCH', cookie: owner.cookie,
-      body: { room: 'Main Hall', speaker: 'Host' },
+      body: { room: 'Main Hall', speaker: 'Host', capacity: 30, notes: 'Keep the center aisle clear.' },
     });
-    check('edit agenda slot 200', editedSession.status === 200 && editedSession.data.session?.room === 'Main Hall', editedSession.data);
+    check('edit agenda slot updates room capacity and organizer notes',
+      editedSession.status === 200
+        && editedSession.data.session?.room === 'Main Hall'
+        && editedSession.data.session?.capacity === 30
+        && editedSession.data.session?.notes === 'Keep the center aisle clear.',
+      editedSession.data);
 
     check('patch event rejects end before start 400', (await call(`/api/events/${staffEvent.data.event.id}`, {
       method: 'PATCH', cookie: owner.cookie,
       body: { endsAt: tomorrow(0) },
+    })).status === 400);
+    check('negative event capacity is rejected', (await call(`/api/events/${eventId}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { capacity: -1 },
     })).status === 400);
 
     const clearedVenue = await call(`/api/events/${staffEvent.data.event.id}`, {
@@ -320,6 +345,43 @@ try {
     });
     check('edit budget line can clear notes', clearedNote.status === 200 && clearedNote.data.item?.notes === null, clearedNote.data);
 
+    const duplicateStartsAt = tomorrow(36);
+    const duplicated = await call(`/api/events/${eventId}/duplicate`, {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Smoke Test Conference Re-run',
+        startsAt: duplicateStartsAt,
+        endsAt: tomorrow(42),
+      },
+    });
+    const duplicateDetail = await call(`/api/events/${duplicated.data.event.id}`, { cookie: owner.cookie });
+    const duplicateAttendees = await call(`/api/events/${duplicated.data.event.id}/attendees`, { cookie: owner.cookie });
+    check('duplicate event creates a draft and carries forward setup',
+      duplicated.status === 201
+        && duplicated.data.event.status === 'draft'
+        && duplicated.data.event.title === 'Smoke Test Conference Re-run'
+        && duplicated.data.event.capacity === event.data.event.capacity
+        && duplicated.data.event.venue_id === event.data.event.venue_id
+        && duplicated.data.clonedSessions === 1
+        && duplicateDetail.data.sessions?.length === 1
+        && duplicateDetail.data.sessions[0].capacity === 30
+        && duplicateDetail.data.sessions[0].notes === 'Keep the center aisle clear.'
+        && Math.abs(
+          new Date(duplicateDetail.data.sessions[0].starts_at).getTime() - new Date(duplicateStartsAt).getTime(),
+        ) < 1000,
+      duplicated.data);
+    check('duplicate copies planned costs only and no attendees',
+      duplicated.data.clonedBudgetItems === 1
+        && duplicateDetail.data.budget?.[0]?.planned_cents === 100000
+        && duplicateDetail.data.budget?.[0]?.actual_cents === 0
+        && duplicateDetail.data.budget?.[0]?.paid === false
+        && duplicateAttendees.data.attendees?.length === 0,
+      { budget: duplicateDetail.data.budget, attendees: duplicateAttendees.data.attendees });
+    check('duplicate event rejects invalid time range', (await call(`/api/events/${eventId}/duplicate`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Invalid Copy', startsAt: tomorrow(3), endsAt: tomorrow(2) },
+    })).status === 400);
+
     check('negative budget amount 400', (await call(`/api/events/${eventId}/budget`, {
       method: 'POST', cookie: owner.cookie,
       body: { label: 'Bad', category: 'other', plannedCents: -100 },
@@ -350,6 +412,8 @@ try {
     check('public invitation is available without an account', invitation.status === 200, invitation.data);
     check('public invitation omits internal event id', !('id' in (invitation.data.event ?? {})));
     check('public invitation includes agenda sessions', invitation.data.sessions?.some((s) => s.title === 'Opening talk'), invitation.data.sessions);
+    check('public agenda omits organizer-only notes',
+      !('notes' in invitation.data.sessions.find((s) => s.title === 'Opening talk')));
 
     const icsRes = await fetch(`${APP}/api/public/events/${event.data.event.slug}/calendar.ics`);
     const icsText = await icsRes.text();
@@ -506,9 +570,35 @@ try {
     check('unknown code 404', (await call('/api/registrations/scan', {
       method: 'POST', cookie: owner.cookie, body: { code: 'EVT-NOPE1234' },
     })).status === 404);
-    check('staff can scan attendee tickets', (await call('/api/registrations/scan', {
-      method: 'POST', cookie: staff.cookie, body: { code },
-    })).status === 200);
+    const deskLookup = await call(
+      `/api/registrations/all?eventId=${eventId}&q=${encodeURIComponent('Guest Person')}&limit=8`,
+      { cookie: staff.cookie },
+    );
+    check('door desk search finds guests by name within the selected event',
+      deskLookup.status === 200
+        && deskLookup.data.registrations?.length === 1
+        && deskLookup.data.registrations[0]?.id === first.data.registration.id,
+      deskLookup.data);
+    const deskEmailLookup = await call(
+      `/api/registrations/all?eventId=${eventId}&q=${encodeURIComponent('guest@example.test')}&limit=8`,
+      { cookie: staff.cookie },
+    );
+    check('door desk search also finds guests by email',
+      deskEmailLookup.data.registrations?.some((person) => person.id === first.data.registration.id),
+      deskEmailLookup.data);
+    const manualLookupCheckin = await call('/api/registrations/scan', {
+      method: 'POST',
+      cookie: staff.cookie,
+      body: {
+        code: deskLookup.data.registrations[0].ticket_code,
+        method: 'manual',
+        mode: 'entry',
+        eventId,
+      },
+    });
+    check('door desk can check in a searched guest without toggling checkout',
+      manualLookupCheckin.status === 200 && manualLookupCheckin.data.action === 'check_in',
+      manualLookupCheckin.data);
     const kioskRescan = await call('/api/registrations/scan', {
       method: 'POST', cookie: owner.cookie, body: { code, mode: 'entry' },
     });
@@ -616,11 +706,25 @@ try {
       && paged.data.offset === 1, paged.data);
 
     console.log('\n[9] analytics and the assistant');
+    const openInvoice = await call(`/api/events/${staffEvent.data.event.id}/budget`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { label: 'Open deposit', category: 'venue', plannedCents: 5000, actualCents: 2500, paid: false },
+    });
     const analytics = await call('/api/analytics', { cookie: owner.cookie });
     check('analytics 200', analytics.status === 200);
     check('analytics counts the registrations', analytics.data.totals?.registrations >= 1, analytics.data.totals);
-    check('analytics tracks the budget', analytics.data.totals?.budget_actual === 120000, analytics.data.totals);
+    check('analytics tracks the budget', analytics.data.totals?.budget_actual === 122500, analytics.data.totals);
     check('the trend is 14 days', analytics.data.trend?.length === 14);
+    check('organizer action queue flags drafts and missing venues',
+      analytics.data.actionItems?.some((item) => item.kind === 'draft' && item.event_id === duplicated.data.event.id)
+        && analytics.data.actionItems?.some((item) => item.kind === 'venue' && item.event_id === staffEvent.data.event.id),
+      analytics.data.actionItems);
+    check('organizer action queue highlights unpaid invoices',
+      openInvoice.status === 201
+        && analytics.data.actionItems?.some((item) => item.kind === 'unpaid'
+          && item.event_id === staffEvent.data.event.id
+          && item.amount_cents === 2500),
+      analytics.data.actionItems);
 
     const chat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'How is the budget looking?' },

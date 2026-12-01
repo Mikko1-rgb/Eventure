@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Copy, Download, ExternalLink, Megaphone, Pencil, Plus, QrCode, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
@@ -57,6 +57,7 @@ function SessionDialog({ open, onOpenChange, eventId, session = null, onSaved })
       room: form.get('room') || null,
       speaker: form.get('speaker') || null,
       capacity: form.get('capacity') ? Number(form.get('capacity')) : null,
+      notes: String(form.get('notes') ?? '').trim() || null,
     };
     try {
       if (session) {
@@ -122,6 +123,16 @@ function SessionDialog({ open, onOpenChange, eventId, session = null, onSaved })
           <div className="grid gap-1.5">
             <Label htmlFor="session-capacity">Room capacity (optional)</Label>
             <Input id="session-capacity" name="capacity" type="number" min={0} defaultValue={session?.capacity ?? ''} />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="session-notes">Organizer notes (optional)</Label>
+            <Textarea
+              id="session-notes"
+              name="notes"
+              rows={2}
+              defaultValue={session?.notes ?? ''}
+              placeholder="Run of show, room setup, or handoff details."
+            />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
@@ -379,9 +390,96 @@ function InviteQrDialog({ open, onOpenChange, title, inviteUrl }) {
   );
 }
 
+function DuplicateEventDialog({ open, onOpenChange, event, onDuplicated }) {
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  function defaultTimes() {
+    const sourceStart = new Date(event.starts_at);
+    const startsAt = new Date(sourceStart);
+    startsAt.setDate(startsAt.getDate() + 7);
+    const nextWeek = new Date();
+    nextWeek.setDate(nextWeek.getDate() + 7);
+    nextWeek.setHours(sourceStart.getHours(), sourceStart.getMinutes(), 0, 0);
+    if (startsAt < nextWeek) {
+      startsAt.setTime(nextWeek.getTime());
+    }
+    const duration = new Date(event.ends_at).getTime() - new Date(event.starts_at).getTime();
+    return {
+      startsAt: toInputDateTime(startsAt),
+      endsAt: toInputDateTime(new Date(startsAt.getTime() + duration)),
+    };
+  }
+
+  async function submit(submitEvent) {
+    submitEvent.preventDefault();
+    setPending(true);
+    setError('');
+    const form = new FormData(submitEvent.currentTarget);
+    try {
+      const { event: duplicate, clonedSessions, clonedBudgetItems } = await api(`/api/events/${event.id}/duplicate`, {
+        method: 'POST',
+        body: {
+          title: form.get('title'),
+          startsAt: new Date(form.get('startsAt')).toISOString(),
+          endsAt: new Date(form.get('endsAt')).toISOString(),
+        },
+      });
+      toast.success(`Draft created with ${clonedSessions} agenda slots and ${clonedBudgetItems} planned costs.`);
+      onOpenChange(false);
+      onDuplicated(duplicate);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const times = defaultTimes();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Run this event again</DialogTitle>
+          <DialogDescription>
+            Creates a draft with the same venue, agenda and planned costs. Guests, attendance and paid amounts are not copied.
+          </DialogDescription>
+        </DialogHeader>
+        <form key={`${event.id}-${open ? 'open' : 'closed'}`} className="grid gap-4" onSubmit={submit}>
+          <div className="grid gap-1.5">
+            <Label htmlFor="duplicate-title">New event title</Label>
+            <Input id="duplicate-title" name="title" defaultValue={`${event.title} (copy)`} maxLength={160} required autoFocus />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="duplicate-start">Starts</Label>
+              <Input id="duplicate-start" name="startsAt" type="datetime-local" defaultValue={times.startsAt} required />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="duplicate-end">Ends</Label>
+              <Input id="duplicate-end" name="endsAt" type="datetime-local" defaultValue={times.endsAt} required />
+            </div>
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? 'Creating draft…' : 'Create draft'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function EventDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const isOrganizerAccount = isOrganizer(user);
 
@@ -389,8 +487,11 @@ export default function EventDetailPage() {
   const venues = useApi('/api/venues');
   const attendeeList = useApi(isOrganizerAccount ? `/api/events/${id}/attendees` : null);
 
-  const [tab, setTab] = useState('overview');
+  const requestedTab = searchParams.get('tab');
+  const allowedTabs = ['overview', 'schedule', 'budget', ...(isOrganizerAccount ? ['attendees', 'door'] : [])];
+  const [tab, setTab] = useState(allowedTabs.includes(requestedTab) ? requestedTab : 'overview');
   const [editing, setEditing] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [addingSession, setAddingSession] = useState(false);
   const [editingSession, setEditingSession] = useState(null);
   const [addingAttendee, setAddingAttendee] = useState(false);
@@ -504,6 +605,9 @@ export default function EventDetailPage() {
           <>
             <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
               <Pencil /> Edit
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setDuplicating(true)}>
+              <Copy /> Duplicate event
             </Button>
             <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
               <Megaphone /> Message attendees
@@ -694,6 +798,9 @@ export default function EventDetailPage() {
                             </span>
                             <span className="text-sm font-medium">{session.title}</span>
                             {session.room && <Badge variant="outline">{session.room}</Badge>}
+                            {isOrganizerAccount && session.capacity !== null && session.capacity !== undefined && (
+                              <Badge variant="muted">Room cap {session.capacity}</Badge>
+                            )}
                             {isOrganizerAccount && (
                               <span className="ml-auto flex items-center gap-2">
                                 <button
@@ -717,6 +824,9 @@ export default function EventDetailPage() {
                           </div>
                           {session.speaker && (
                             <p className="mt-0.5 text-xs text-muted-foreground">{session.speaker}</p>
+                          )}
+                          {isOrganizerAccount && session.notes && (
+                            <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{session.notes}</p>
                           )}
                         </li>
                       ))}
@@ -791,6 +901,12 @@ export default function EventDetailPage() {
         event={event}
         venues={venues.data?.venues ?? []}
         onSaved={() => detail.reload()}
+      />
+      <DuplicateEventDialog
+        open={duplicating}
+        onOpenChange={setDuplicating}
+        event={event}
+        onDuplicated={(duplicate) => navigate(`/app/events/${duplicate.id}`)}
       />
       <SessionDialog
         open={addingSession}

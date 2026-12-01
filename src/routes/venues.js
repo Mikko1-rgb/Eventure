@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { requireUser } from '../auth.js';
-import { httpError, requireFields, toInt } from '../lib.js';
+import { httpError, requireFields } from '../lib.js';
 import { broadcastAnalytics } from '../notify.js';
 
 const router = Router();
+
+function nonNegativeInteger(value, label, fallback = 0) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 0) throw httpError(400, `${label} must be a whole number zero or more`);
+  return number;
+}
 
 router.get('/', requireUser(), async (req, res) => {
   const { rows } = await query(`
@@ -27,10 +34,10 @@ router.post('/', requireUser('admin'), async (req, res) => {
       String(body.name).trim(),
       body.address ?? null,
       body.city ?? null,
-      toInt(body.capacity, 0),
+      nonNegativeInteger(body.capacity, 'Venue capacity'),
       body.contactName ?? null,
       body.contactPhone ?? null,
-      toInt(body.hourlyRateCents, 0),
+      nonNegativeInteger(body.hourlyRateCents, 'Hourly rate'),
       body.notes ?? null,
     ],
   );
@@ -56,14 +63,15 @@ router.patch('/:id', requireUser('admin'), async (req, res) => {
       body.name ?? null,
       body.address ?? null,
       body.city ?? null,
-      body.capacity === undefined ? null : toInt(body.capacity, 0),
+      body.capacity === undefined ? null : nonNegativeInteger(body.capacity, 'Venue capacity'),
       body.contactName ?? null,
       body.contactPhone ?? null,
-      body.hourlyRateCents === undefined ? null : toInt(body.hourlyRateCents, 0),
+      body.hourlyRateCents === undefined ? null : nonNegativeInteger(body.hourlyRateCents, 'Hourly rate'),
       body.notes ?? null,
     ],
   );
   if (!rows[0]) throw httpError(404, 'Venue not found');
+  await broadcastAnalytics();
   res.json({ venue: rows[0] });
 });
 

@@ -41,13 +41,13 @@ whole `.pgdata/` directory if you want a clean database.
 | Feature | Where it lives | Notes |
 |---|---|---|
 | Organizer/staff accounts | `src/routes/auth.js`, `client/src/pages/sign-in.jsx` | scrypt passwords, httpOnly session cookie; attendee-role accounts cannot sign in |
-| Event management and invitations | `src/routes/events.js`, `src/routes/public-events.js`, `client/src/pages/events.jsx`, `public-event.jsx` | share a unique event link; anyone with the link can RSVP |
+| Event management and invitations | `src/routes/events.js`, `src/routes/public-events.js`, `client/src/pages/events.jsx`, `public-event.jsx` | share a unique event link; duplicate an event as a draft with its agenda and planned costs |
 | Guest registration and tickets | `src/registrations.js`, `src/mail.js` | capacity enforced in a transaction; waitlist-aware ticket/QR shown immediately and emailed over SMTP |
-| Event scheduling | `event_sessions` table, Schedule tab | agenda grouped by day, with room, speaker and capacity per slot |
+| Event scheduling | `event_sessions` table, Schedule tab | agenda grouped by day, with room, speaker, private organizer notes and capacity per slot |
 | Attendee management | Attendee tab, `/app/attendees` | search, filter by event or status, add walk-ins, confirm or waitlist, remove |
 | Notification system | `src/notify.js`, `src/routes/notifications.js`, bell in the shell | registration confirmations, waitlist moves, warnings, event announcements |
-| Attendance monitoring | `attendance_logs`, Door desk, event Overview | every scan is a row, so attendance is auditable and reportable |
-| Reports and analytics | `src/analytics.js`, `/app/reports` | turnout, budget variance, category mix, ticket mix, CSV export |
+| Attendance monitoring | `attendance_logs`, Door desk, event Overview | scan tickets or look up a guest by name/email for a safe manual check-in; every action is auditable |
+| Reports and analytics | `src/analytics.js`, `/app/reports` | live metrics plus an action queue for drafts, waitlists, unpaid invoices, and venue issues |
 | Budget tracking | `budget_items`, Budget tab | planned vs committed per line, paid state, over-plan flagged in rose |
 | Venue management | `src/routes/venues.js`, `/app/venues` | capacity, day rate, contact, notes, event counts |
 | QR attendance | `/api/registrations/:id/qr`, `components/checkin-panel.jsx` | QR generated server-side; ticket QR is also embedded in the confirmation email |
@@ -93,7 +93,9 @@ the scan is a check-in or a check-out, so staff never have to switch modes.
 
 **Capacity.** `createRegistration()` locks the event row, counts the seats taken and inserts, all
 in one transaction, so two people clicking at once cannot both take the last seat. Cancelling a
-place promotes the longest-waiting person and notifies them.
+place or increasing capacity promotes the longest-waiting people and notifies them. Cancelled guests
+can RSVP again with a fresh ticket. Duplicated events start as drafts and never copy attendee or
+payment history.
 
 ## Layout
 

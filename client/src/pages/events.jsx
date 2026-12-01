@@ -7,7 +7,7 @@ import { Empty, ErrorNote, EventTicket, PageHeader, PageLoading } from '@/compon
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useApi } from '@/lib/hooks';
-import { useAuth } from '@/lib/session';
+import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 const STATUS_FILTERS = [
@@ -21,12 +21,11 @@ const STATUS_FILTERS = [
 export default function EventsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isOrganizerAccount = isOrganizer(user);
 
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [status, setStatus] = useState('all');
-  const [scope, setScope] = useState('all');
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -36,8 +35,7 @@ export default function EventsPage() {
 
   const params = new URLSearchParams();
   if (debounced) params.set('q', debounced);
-  if (isAdmin && status !== 'all') params.set('status', status);
-  if (!isAdmin && scope === 'mine') params.set('scope', 'mine');
+  if (isOrganizerAccount && status !== 'all') params.set('status', status);
 
   const list = useApi(`/api/events?${params.toString()}`);
   const venues = useApi('/api/venues');
@@ -46,15 +44,13 @@ export default function EventsPage() {
   return (
     <div className="reveal">
       <PageHeader
-        title={isAdmin ? 'Events' : 'Discover events'}
+        title="Events"
         description={
-          isAdmin
-            ? 'Every event in the workspace, from first draft to the night it runs.'
-            : 'Everything currently open for registration.'
+          'Every event in the workspace, from first draft to the night it runs.'
         }
         meta={<span>{events.length} event{events.length === 1 ? '' : 's'}</span>}
       >
-        {isAdmin && (
+        {isOrganizerAccount && (
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus /> New event
           </Button>
@@ -73,48 +69,23 @@ export default function EventsPage() {
           />
         </div>
 
-        {isAdmin ? (
-          <>
-            <div className="flex flex-wrap gap-1">
-              {STATUS_FILTERS.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setStatus(value)}
-                  className={cn(
-                    'rounded-full border px-3 py-1.5 text-xs transition-colors',
-                    status === value
-                      ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt'
-                      : 'border-border text-muted-foreground hover:bg-accent',
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div className="flex gap-1">
-            {[
-              ['all', 'All events'],
-              ['mine', 'My registrations'],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setScope(value)}
-                className={cn(
-                  'rounded-full border px-3 py-1.5 text-xs transition-colors',
-                  scope === value
-                    ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt'
-                    : 'border-border text-muted-foreground hover:bg-accent',
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-1">
+          {STATUS_FILTERS.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setStatus(value)}
+              className={cn(
+                'rounded-full border px-3 py-1.5 text-xs transition-colors',
+                status === value
+                  ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt'
+                  : 'border-border text-muted-foreground hover:bg-accent',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <ErrorNote error={list.error} />
@@ -127,12 +98,10 @@ export default function EventsPage() {
           body={
             debounced
               ? 'Try a shorter search, or clear the filters to see everything.'
-              : isAdmin
-                ? 'Create the first event and the schedule, guest list and budget follow it.'
-                : 'No events are open right now. Check back soon.'
+              : 'Create the first event and the schedule, guest list and budget follow it.'
           }
           action={
-            isAdmin && !debounced ? (
+            isOrganizerAccount && !debounced ? (
               <Button size="sm" onClick={() => setCreating(true)}>
                 <Plus /> Create an event
               </Button>
@@ -143,9 +112,6 @@ export default function EventsPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {events.map((event) => (
             <EventTicket key={event.id} event={event} href={`/app/events/${event.id}`}>
-              {!isAdmin && event.isRegistered && (
-                <div className="hairline mx-4 py-2 text-xs font-medium text-press">You are registered</div>
-              )}
             </EventTicket>
           ))}
         </div>

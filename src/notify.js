@@ -17,8 +17,8 @@ export async function notify({ userIds, eventId = null, title, body = null, kind
   return ids.length;
 }
 
-export async function notifyAdmins(payload) {
-  const { rows } = await query("select id from users where role = 'admin'");
+export async function notifyOrganizers(payload) {
+  const { rows } = await query("select id from users where role in ('admin', 'staff')");
   return notify({ ...payload, userIds: rows.map((row) => row.id) });
 }
 

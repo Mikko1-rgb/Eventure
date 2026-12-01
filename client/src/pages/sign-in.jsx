@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
+import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/session';
 
 const DEMO = { email: 'organizer@gather.test', password: 'password123' };
@@ -63,8 +64,10 @@ export default function SignInPage() {
 
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const setup = useApi('/api/auth/setup');
+  const canRegister = Boolean(setup.data?.open);
 
-  if (user) return <Navigate to={next ?? (user.role === 'admin' ? '/app' : '/app/tickets')} replace />;
+  if (user) return <Navigate to={next ?? '/app'} replace />;
 
   async function submit(event, path) {
     event.preventDefault();
@@ -77,7 +80,7 @@ export default function SignInPage() {
       toast.success(
         path.endsWith('register') ? `Welcome, ${signedIn.full_name}` : `Signed in as ${signedIn.full_name}`,
       );
-      navigate(next ?? (signedIn.role === 'admin' ? '/app' : '/app/tickets'), { replace: true });
+      navigate(next ?? '/app', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -142,16 +145,76 @@ export default function SignInPage() {
 
           <h2 className="font-display text-2xl leading-tight font-semibold">Sign in to the desk</h2>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            One account for organizers and attendees. The first account created becomes the organizer.
+            Organizer accounts are for the event team. Guests RSVP from an invitation link without creating an account.
           </p>
 
-          <Tabs defaultValue="login" className="mt-6">
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="login">Sign in</TabsTrigger>
-              <TabsTrigger value="signup">Create account</TabsTrigger>
-            </TabsList>
+          {canRegister ? (
+            <Tabs defaultValue="login" className="mt-6">
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="login">Sign in</TabsTrigger>
+                <TabsTrigger value="signup">Create organizer account</TabsTrigger>
+              </TabsList>
 
-            <TabsContent value="login" className="mt-5">
+              <TabsContent value="login" className="mt-5">
+                <form id="login-form" className="grid gap-4" onSubmit={(event) => submit(event, '/api/auth/login')}>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="login-email">Email</Label>
+                    <Input id="login-email" name="email" type="email" autoComplete="email" required />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="login-password">Password</Label>
+                    <Input
+                      id="login-password"
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                    />
+                  </div>
+                  <Button type="submit" size="lg" disabled={pending}>
+                    {pending ? 'Signing in…' : 'Sign in'}
+                  </Button>
+                </form>
+
+                <button
+                  type="button"
+                  onClick={fillDemo}
+                  className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
+                >
+                  Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
+                </button>
+              </TabsContent>
+
+              <TabsContent value="signup" className="mt-5">
+                <form className="grid gap-4" onSubmit={(event) => submit(event, '/api/auth/register')}>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="signup-name">Full name</Label>
+                    <Input id="signup-name" name="fullName" autoComplete="name" required />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="signup-email">Email</Label>
+                    <Input id="signup-email" name="email" type="email" autoComplete="email" required />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="signup-password">Password</Label>
+                    <Input
+                      id="signup-password"
+                      name="password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      required
+                    />
+                    <p className="text-xs text-muted-foreground">At least 8 characters.</p>
+                  </div>
+                  <Button type="submit" size="lg" disabled={pending}>
+                    {pending ? 'Creating…' : 'Create organizer account'}
+                  </Button>
+                </form>
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <div className="mt-6">
               <form id="login-form" className="grid gap-4" onSubmit={(event) => submit(event, '/api/auth/login')}>
                 <div className="grid gap-1.5">
                   <Label htmlFor="login-email">Email</Label>
@@ -179,36 +242,12 @@ export default function SignInPage() {
               >
                 Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
               </button>
-            </TabsContent>
 
-            <TabsContent value="signup" className="mt-5">
-              <form className="grid gap-4" onSubmit={(event) => submit(event, '/api/auth/register')}>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="signup-name">Full name</Label>
-                  <Input id="signup-name" name="fullName" autoComplete="name" required />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="signup-email">Email</Label>
-                  <Input id="signup-email" name="email" type="email" autoComplete="email" required />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="signup-password">Password</Label>
-                  <Input
-                    id="signup-password"
-                    name="password"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={8}
-                    required
-                  />
-                  <p className="text-xs text-muted-foreground">At least 8 characters.</p>
-                </div>
-                <Button type="submit" size="lg" disabled={pending}>
-                  {pending ? 'Creating…' : 'Create account'}
-                </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
+              <p className="mt-4 text-xs text-muted-foreground">
+                Public signup is closed. Ask an organizer to add your account from the Team page.
+              </p>
+            </div>
+          )}
 
           {error && (
             <Alert variant="destructive" className="mt-4">

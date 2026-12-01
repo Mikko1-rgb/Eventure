@@ -1,11 +1,11 @@
 # Eventure — event operations
 
-A full event management system: accounts, events and agendas, participant registration with a
-waitlist, venues, QR check-in, budgets, in-app notifications, an analytics dashboard that updates
-as tickets are scanned, and an assistant that answers from the live data.
+A full event operations system for organizers and staff: events and agendas, shareable event
+invitations, guest RSVP without attendee accounts, emailed tickets, venues, QR check-in, budgets,
+in-app notifications, realtime analytics, and an assistant that answers from live data.
 
 Express 5, Postgres through `pg`, cookie sessions, React 19 with Vite, Tailwind CSS 4 and
-shadcn/ui. No ORM and no external services required.
+shadcn/ui. No ORM; SMTP and Gemini integrations are optional.
 
 ## Run it
 
@@ -22,17 +22,16 @@ npm start           # http://127.0.0.1:3000
 with hot reload. The API port must be different from the Postgres port; Vite
 forwards API requests to the configured `PORT`.
 
-The first account to register owns the workspace and is given the `admin` role, so a fresh install
-has an organizer without touching the database. Every later account is a regular attendee; an
-organizer promotes people from **Team**.
+The first account to register owns the workspace and is given the `admin` role. Later accounts are
+`staff`; both roles can operate events, while the **Team** page manages organizer/staff accounts.
+Attendees do not create accounts: organizers share the event invitation link, guests RSVP with
+their name and email, and receive their ticket by email.
 
 ### Demo accounts (after `npm run seed`)
 
 | Account | Role | Password |
 |---|---|---|
 | `organizer@gather.test` | organizer | `password123` |
-| `maya.okonkwo@example.com` | attendee | `password123` |
-| `theo.marchetti@example.com` | attendee | `password123` |
 
 `npm run seed -- --force` wipes the event data and reseeds it. `npm run db:reset` deletes the
 whole `.pgdata/` directory if you want a clean database.
@@ -41,9 +40,9 @@ whole `.pgdata/` directory if you want a clean database.
 
 | Feature | Where it lives | Notes |
 |---|---|---|
-| Registration and login | `src/routes/auth.js`, `client/src/pages/sign-in.jsx` | scrypt passwords, httpOnly session cookie, 12-hour expiry |
-| Event management | `src/routes/events.js`, `client/src/pages/events.jsx`, `event-detail.jsx` | draft → published → live → completed, with per-event accent colours |
-| Participant registration | `src/registrations.js`, `src/routes/registrations.js` | capacity enforced inside a transaction; a full room produces a waitlist |
+| Organizer/staff accounts | `src/routes/auth.js`, `client/src/pages/sign-in.jsx` | scrypt passwords, httpOnly session cookie; attendee-role accounts cannot sign in |
+| Event management and invitations | `src/routes/events.js`, `src/routes/public-events.js`, `client/src/pages/events.jsx`, `public-event.jsx` | share a unique event link; anyone with the link can RSVP |
+| Guest registration and tickets | `src/registrations.js`, `src/mail.js` | capacity enforced in a transaction; waitlist-aware ticket/QR shown immediately and emailed over SMTP |
 | Event scheduling | `event_sessions` table, Schedule tab | agenda grouped by day, with room, speaker and capacity per slot |
 | Attendee management | Attendee tab, `/app/attendees` | search, filter by event or status, add walk-ins, confirm or waitlist, remove |
 | Notification system | `src/notify.js`, `src/routes/notifications.js`, bell in the shell | registration confirmations, waitlist moves, warnings, event announcements |
@@ -51,10 +50,9 @@ whole `.pgdata/` directory if you want a clean database.
 | Reports and analytics | `src/analytics.js`, `/app/reports` | turnout, budget variance, category mix, ticket mix, CSV export |
 | Budget tracking | `budget_items`, Budget tab | planned vs committed per line, paid state, over-plan flagged in rose |
 | Venue management | `src/routes/venues.js`, `/app/venues` | capacity, day rate, contact, notes, event counts |
-| QR attendance | `/api/registrations/:id/qr`, `components/checkin-panel.jsx` | QR generated server-side; door staff scan with the camera or type the code |
+| QR attendance | `/api/registrations/:id/qr`, `components/checkin-panel.jsx` | QR generated server-side; ticket QR is also embedded in the confirmation email |
 | Realtime analytics | `src/realtime.js`, `useAnalyticsStream` | one SSE stream per dashboard; every write publishes a fresh snapshot |
 | Chatbot assistant | `src/routes/assistant.js`, `/app/assistant` | Gemini when `GEMINI_API_KEY` is set, otherwise a built-in rules engine over the same rows |
-| Event recommendations | `/api/assistant/recommendations` | scored from the attendee's own history, seats left and time to the door |
 
 ## Configuration
 
@@ -67,9 +65,15 @@ whole `.pgdata/` directory if you want a clean database.
 | `COOKIE_SECURE` | set to `true` only when serving over HTTPS |
 | `GEMINI_API_KEY` | optional. Enables the model-backed assistant. Read on the server only |
 | `GEMINI_MODEL` | defaults to `gemini-2.0-flash` |
+| `SMTP_HOST` | optional. SMTP server for guest ticket email |
+| `SMTP_PORT` | defaults to `587`; port `465` uses TLS unless `SMTP_SECURE=false` |
+| `SMTP_SECURE` | optional. Set to `true` to use TLS for other ports |
+| `SMTP_USER` / `SMTP_PASSWORD` | optional SMTP authentication; provide both or neither |
+| `SMTP_FROM` | required when SMTP is enabled; sender address |
 
 Without a Gemini key the assistant still answers questions about the schedule, registrations,
 check-ins, budget and venues — it says which source answered, so nothing pretends to be a model.
+Without SMTP settings, guests still see their ticket on the RSVP confirmation page, but no email is sent.
 
 ## How the pieces fit
 
@@ -79,10 +83,13 @@ organizer. Every mutation calls `broadcastAnalytics()`, which recomputes the sna
 `checkin` frame that the door desk and event page listen for, so the feed fills in without a
 refresh. A heartbeat frame keeps proxies from closing an idle stream.
 
-**QR attendance.** A ticket code is eight characters from an unambiguous alphabet. The ticket page
-renders it as a QR produced by the server (never in the browser). The door desk can scan it with
-the camera (`jsqr`) or accept it typed; one endpoint decides whether the scan is a check-in or a
-check-out, so staff never have to switch modes.
+**Guest invitations.** Each event's unique slug powers an unlisted invitation URL. The public page
+shows event details and accepts a guest name and email without creating an account. A successful RSVP
+shows a ticket QR immediately and sends the ticket code and QR by SMTP when configured.
+
+**QR attendance.** A ticket code is eight characters from an unambiguous alphabet. The door desk can
+scan the emailed QR with the camera (`jsqr`) or accept the code typed; one endpoint decides whether
+the scan is a check-in or a check-out, so staff never have to switch modes.
 
 **Capacity.** `createRegistration()` locks the event row, counts the seats taken and inserts, all
 in one transaction, so two people clicking at once cannot both take the last seat. Cancelling a
@@ -94,8 +101,8 @@ place promotes the longest-waiting person and notifies them.
 client/src
   components/ui      shadcn/ui primitives, themed in client/src/index.css
   components         app shell, ticket card, charts, attendee and budget tables, door desk
-  pages              sign-in, dashboard, events, event detail, venues, attendees,
-                     door desk, reports, team, notifications, assistant, tickets
+  pages              sign-in, public event invitation, dashboard, events, event detail,
+                     ticket detail, venues, attendees, door desk, reports, team, notifications, assistant
   lib                api client, session context, fetching hooks, formatting
 src
   routes             auth, events, registrations, venues, analytics, notifications, users, assistant
@@ -132,6 +139,6 @@ If ports `55433` or `3134` are taken, set `TEST_PG_PORT` and `TEST_APP_PORT`.
 
 ## Deliberately not included
 
-No email delivery — notifications are in-app only. No payments. No file uploads. The camera
-scanner needs a secure context, so it works on `localhost` and over HTTPS but not on a plain-HTTP
-LAN address; typing the ticket code always works.
+No payment processing or file uploads. In-app notifications remain organizer-facing; guest ticket
+email uses the optional SMTP configuration above. The camera scanner needs a secure context, so it
+works on `localhost` and over HTTPS but not on a plain-HTTP LAN address; typing the ticket code always works.

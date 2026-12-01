@@ -3,6 +3,11 @@ import { query } from './db.js';
 
 const SESSION_COOKIE = 'sid';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12;
+const ORGANIZER_ROLES = ['admin', 'staff'];
+
+export function isOrganizerRole(role) {
+  return ORGANIZER_ROLES.includes(role);
+}
 
 // --- passwords -------------------------------------------------------------
 
@@ -68,7 +73,7 @@ export async function currentUser(req) {
         and s.expires_at > now()`,
     [hashToken(token)],
   );
-  return rows[0] ?? null;
+  return isOrganizerRole(rows[0]?.role) ? rows[0] : null;
 }
 
 // --- guards ----------------------------------------------------------------
@@ -78,7 +83,7 @@ export function requireUser(...roles) {
     try {
       const user = await currentUser(req);
       if (!user) return res.status(401).json({ error: 'Sign in to continue' });
-      if (roles.length > 0 && !roles.includes(user.role)) {
+      if (roles.length > 0 && !roles.includes(user.role) && !(roles.includes('admin') && user.role === 'staff')) {
         return res.status(403).json({ error: 'Your account is not allowed to do that' });
       }
       req.user = user;

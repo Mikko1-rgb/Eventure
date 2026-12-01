@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import QRCode from 'qrcode';
 import { query } from '../db.js';
-import { requireUser } from '../auth.js';
+import { isOrganizerRole, requireUser } from '../auth.js';
 import { httpError, requireFields } from '../lib.js';
-import { broadcastAnalytics, notify } from '../notify.js';
-import { createRegistration, cancelRegistration } from '../registrations.js';
+import { ticketQrDataUrl } from '../mail.js';
+import { broadcastAnalytics } from '../notify.js';
+import { createRegistration, cancelRegistration, deliverWaitlistPromotion } from '../registrations.js';
 
 const router = Router();
 
@@ -75,7 +75,7 @@ router.get('/:id', requireUser(), async (req, res) => {
   );
   const registration = rows[0];
   if (!registration) throw httpError(404, 'Ticket not found');
-  if (req.user.role !== 'admin' && registration.user_id !== req.user.id) {
+  if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
     throw httpError(403, 'That ticket belongs to someone else');
   }
   res.json({ registration });
@@ -85,15 +85,10 @@ router.get('/:id/qr', requireUser(), async (req, res) => {
   const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
   const registration = rows[0];
   if (!registration) throw httpError(404, 'Ticket not found');
-  if (req.user.role !== 'admin' && registration.user_id !== req.user.id) {
+  if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
     throw httpError(403, 'That ticket belongs to someone else');
   }
-  const dataUrl = await QRCode.toDataURL(registration.ticket_code, {
-    margin: 1,
-    width: 480,
-    errorCorrectionLevel: 'M',
-    color: { dark: '#14120f', light: '#f7f4ec' },
-  });
+  const dataUrl = await ticketQrDataUrl(registration.ticket_code);
   res.json({ code: registration.ticket_code, dataUrl });
 });
 
@@ -101,21 +96,18 @@ router.post('/:id/cancel', requireUser(), async (req, res) => {
   const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
   const registration = rows[0];
   if (!registration) throw httpError(404, 'Ticket not found');
-  if (req.user.role !== 'admin' && registration.user_id !== req.user.id) {
+  if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
     throw httpError(403, 'That ticket belongs to someone else');
   }
   const { promoted } = await cancelRegistration(registration.id);
-  if (promoted?.user_id) {
-    await notify({
-      userIds: [promoted.user_id],
-      eventId: promoted.event_id,
-      title: 'A seat opened up',
-      body: `You moved off the waitlist and your ticket is confirmed. Code ${promoted.ticket_code}.`,
-      kind: 'success',
-    });
-  }
+  const promotedEmailDelivery = await deliverWaitlistPromotion(promoted);
   await broadcastAnalytics();
-  res.json({ ok: true, promoted: Boolean(promoted) });
+  res.json({
+    ok: true,
+    promoted: Boolean(promoted),
+    promotedAttendee: promoted?.attendee_name ?? null,
+    emailDelivery: promotedEmailDelivery,
+  });
 });
 
 // --- door staff ------------------------------------------------------------
@@ -127,7 +119,7 @@ async function recordAttendance({ registration, action, method, userId }) {
   await query(
     `update registrations set
        checked_in_at = coalesce($2, checked_in_at),
-       checked_out_at = coalesce($3, checked_out_at)
+       checked_out_at = $3
      where id = $1`,
     [registration.id, checkedInAt, checkedOutAt],
   );
@@ -150,10 +142,12 @@ async function recordAttendance({ registration, action, method, userId }) {
 }
 
 // A single scan decides what to do: first scan checks someone in, the next one
-// checks them out again, so there is no mode to forget on the door.
+// checks them out again, unless `mode: 'entry'` (kiosk) is selected.
 router.post('/scan', requireUser('admin'), async (req, res) => {
   const code = String(req.body?.code ?? '').trim().toUpperCase();
   if (!code) throw httpError(400, 'Scan or type a ticket code');
+  const eventId = req.body?.eventId || null;
+  const mode = req.body?.mode === 'entry' ? 'entry' : 'toggle';
 
   const { rows } = await query(
     `select r.*, e.title as event_title from registrations r
@@ -162,9 +156,23 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
   );
   const registration = rows[0];
   if (!registration) throw httpError(404, 'No ticket matches that code');
+  if (eventId && registration.event_id !== eventId) {
+    throw httpError(400, `That ticket is for ${registration.event_title}, not this event`);
+  }
   if (registration.status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
+  if (registration.status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
 
-  const action = registration.checked_in_at && !registration.checked_out_at ? 'check_out' : 'check_in';
+  const alreadyIn = Boolean(registration.checked_in_at && !registration.checked_out_at);
+  if (mode === 'entry' && alreadyIn) {
+    return res.json({
+      action: 'already_in',
+      attendeeName: registration.attendee_name,
+      ticketType: registration.ticket_type,
+      eventTitle: registration.event_title,
+    });
+  }
+
+  const action = alreadyIn ? 'check_out' : 'check_in';
   const result = await recordAttendance({
     registration,
     action,
@@ -177,6 +185,8 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
 router.post('/:id/checkin', requireUser('admin'), async (req, res) => {
   const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
   if (!rows[0]) throw httpError(404, 'Attendee not found');
+  if (rows[0].status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
+  if (rows[0].status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
   const result = await recordAttendance({ registration: rows[0], action: 'check_in', method: 'manual', userId: req.user.id });
   res.json(result);
 });
@@ -185,6 +195,7 @@ router.post('/:id/checkout', requireUser('admin'), async (req, res) => {
   const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
   if (!rows[0]) throw httpError(404, 'Attendee not found');
   if (!rows[0].checked_in_at) throw httpError(400, 'That attendee has not checked in yet');
+  if (rows[0].checked_out_at) throw httpError(400, 'That attendee has already checked out');
   const result = await recordAttendance({ registration: rows[0], action: 'check_out', method: 'manual', userId: req.user.id });
   res.json(result);
 });

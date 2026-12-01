@@ -1,0 +1,367 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { query } from '../db.js';
+import { requireUser } from '../auth.js';
+import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES } from '../lib.js';
+import { broadcastAnalytics, notify } from '../notify.js';
+import { createRegistration, attendanceFor } from '../registrations.js';
+
+const router = Router();
+
+const EVENT_COLUMNS = `
+  e.*,
+  v.name as venue_name, v.city as venue_city, v.capacity as venue_capacity,
+  (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+  (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
+  (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
+  (select coalesce(sum(b.planned_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_planned,
+  (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual
+`;
+
+router.get('/', requireUser(), async (req, res) => {
+  const params = [];
+  const where = [];
+
+  if (req.user.role !== 'admin') where.push("e.status in ('published', 'live', 'completed')");
+  if (req.query.status) {
+    if (!EVENT_STATUSES.includes(req.query.status)) throw httpError(400, 'Unknown status');
+    params.push(req.query.status);
+    where.push(`e.status = $${params.length}`);
+  }
+  if (req.query.category) {
+    params.push(req.query.category);
+    where.push(`e.category = $${params.length}`);
+  }
+  if (req.query.q) {
+    params.push(`%${String(req.query.q).trim()}%`);
+    where.push(`(e.title ilike $${params.length} or coalesce(e.summary, '') ilike $${params.length} or v.name ilike $${params.length})`);
+  }
+  if (req.query.scope === 'mine') {
+    params.push(req.user.id);
+    where.push(`exists (select 1 from registrations r2 where r2.event_id = e.id
+      and r2.user_id = $${params.length} and r2.status <> 'cancelled')`);
+  }
+
+  params.push(req.user.id);
+  const sql = `
+    select ${EVENT_COLUMNS},
+      exists (select 1 from registrations r3 where r3.event_id = e.id
+        and r3.user_id = $${params.length} and r3.status <> 'cancelled') as "isRegistered"
+    from events e left join venues v on v.id = e.venue_id
+    ${where.length ? `where ${where.join(' and ')}` : ''}
+    order by e.starts_at desc
+  `;
+  const { rows } = await query(sql, params);
+  res.json({ events: rows });
+});
+
+router.get('/:id', requireUser(), async (req, res) => {
+  const { rows } = await query(
+    `select ${EVENT_COLUMNS} from events e left join venues v on v.id = e.venue_id where e.id = $1`,
+    [req.params.id],
+  );
+  const event = rows[0];
+  if (!event) throw httpError(404, 'Event not found');
+  if (event.status === 'draft' && req.user.role !== 'admin') throw httpError(404, 'Event not found');
+
+  const [sessions, budget, mine, attendance] = await Promise.all([
+    query('select * from event_sessions where event_id = $1 order by starts_at', [event.id]),
+    query('select * from budget_items where event_id = $1 order by created_at', [event.id]),
+    query(
+      `select * from registrations where event_id = $1 and user_id = $2 and status <> 'cancelled'
+        order by created_at desc limit 1`,
+      [event.id, req.user.id],
+    ),
+    attendanceFor(event.id),
+  ]);
+
+  res.json({
+    event,
+    sessions: sessions.rows,
+    budget: budget.rows,
+    myRegistration: mine.rows[0] ?? null,
+    attendance: attendance,
+  });
+});
+
+router.post('/', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  requireFields(body, ['title', 'startsAt', 'endsAt']);
+  const startsAt = parseDate(body.startsAt, 'Start');
+  const endsAt = parseDate(body.endsAt, 'End');
+  if (endsAt <= startsAt) throw httpError(400, 'The end has to come after the start');
+
+  const slug = `${slugify(body.title)}-${crypto.randomBytes(3).toString('hex')}`;
+  const { rows } = await query(
+    `insert into events
+       (title, slug, summary, description, category, venue_id, organizer_id,
+        starts_at, ends_at, capacity, status, accent)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     returning *`,
+    [
+      String(body.title).trim(),
+      slug,
+      body.summary ?? null,
+      body.description ?? null,
+      body.category ?? 'conference',
+      body.venueId || null,
+      req.user.id,
+      startsAt,
+      endsAt,
+      toInt(body.capacity, 100),
+      EVENT_STATUSES.includes(body.status) ? body.status : 'draft',
+      body.accent ?? 'indigo',
+    ],
+  );
+  await broadcastAnalytics();
+  res.status(201).json({ event: rows[0] });
+});
+
+router.patch('/:id', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  const startsAt = body.startsAt === undefined ? null : parseDate(body.startsAt, 'Start');
+  const endsAt = body.endsAt === undefined ? null : parseDate(body.endsAt, 'End');
+
+  const { rows } = await query(
+    `update events set
+       title = coalesce($2, title),
+       summary = coalesce($3, summary),
+       description = coalesce($4, description),
+       category = coalesce($5, category),
+       venue_id = coalesce($6, venue_id),
+       starts_at = coalesce($7, starts_at),
+       ends_at = coalesce($8, ends_at),
+       capacity = coalesce($9, capacity),
+       status = coalesce($10, status),
+       accent = coalesce($11, accent),
+       updated_at = now()
+     where id = $1 returning *`,
+    [
+      req.params.id,
+      body.title ?? null,
+      body.summary ?? null,
+      body.description ?? null,
+      body.category ?? null,
+      body.venueId || null,
+      startsAt,
+      endsAt,
+      body.capacity === undefined ? null : toInt(body.capacity, 0),
+      EVENT_STATUSES.includes(body.status) ? body.status : null,
+      body.accent ?? null,
+    ],
+  );
+  if (!rows[0]) throw httpError(404, 'Event not found');
+  await broadcastAnalytics();
+  res.json({ event: rows[0] });
+});
+
+router.delete('/:id', requireUser('admin'), async (req, res) => {
+  const { rowCount } = await query('delete from events where id = $1', [req.params.id]);
+  if (rowCount === 0) throw httpError(404, 'Event not found');
+  await broadcastAnalytics();
+  res.json({ ok: true });
+});
+
+// --- announcements ---------------------------------------------------------
+
+router.post('/:id/announce', requireUser('admin'), async (req, res) => {
+  const { title, body, kind } = req.body ?? {};
+  requireFields(req.body ?? {}, ['title']);
+  const { rows } = await query(
+    `select distinct user_id from registrations
+      where event_id = $1 and user_id is not null and status in ('confirmed', 'pending')`,
+    [req.params.id],
+  );
+  const sent = await notify({
+    userIds: rows.map((row) => row.user_id),
+    eventId: req.params.id,
+    title,
+    body: body ?? null,
+    kind: kind ?? 'info',
+  });
+  res.json({ sent });
+});
+
+// --- agenda ----------------------------------------------------------------
+
+router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  requireFields(body, ['title', 'startsAt', 'endsAt']);
+  const startsAt = parseDate(body.startsAt, 'Session start');
+  const endsAt = parseDate(body.endsAt, 'Session end');
+  if (endsAt <= startsAt) throw httpError(400, 'The session end has to come after its start');
+
+  const { rows } = await query(
+    `insert into event_sessions (event_id, title, starts_at, ends_at, room, speaker, capacity, notes)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    [
+      req.params.id,
+      String(body.title).trim(),
+      startsAt,
+      endsAt,
+      body.room ?? null,
+      body.speaker ?? null,
+      body.capacity === undefined || body.capacity === null || body.capacity === '' ? null : toInt(body.capacity, null),
+      body.notes ?? null,
+    ],
+  );
+  res.status(201).json({ session: rows[0] });
+});
+
+router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  const { rows } = await query(
+    `update event_sessions set
+       title = coalesce($2, title),
+       starts_at = coalesce($3, starts_at),
+       ends_at = coalesce($4, ends_at),
+       room = coalesce($5, room),
+       speaker = coalesce($6, speaker),
+       capacity = coalesce($7, capacity),
+       notes = coalesce($8, notes)
+     where id = $1 returning *`,
+    [
+      req.params.sessionId,
+      body.title ?? null,
+      body.startsAt ? parseDate(body.startsAt, 'Session start') : null,
+      body.endsAt ? parseDate(body.endsAt, 'Session end') : null,
+      body.room ?? null,
+      body.speaker ?? null,
+      body.capacity === undefined || body.capacity === '' ? null : toInt(body.capacity, null),
+      body.notes ?? null,
+    ],
+  );
+  if (!rows[0]) throw httpError(404, 'Session not found');
+  res.json({ session: rows[0] });
+});
+
+router.delete('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
+  const { rowCount } = await query('delete from event_sessions where id = $1', [req.params.sessionId]);
+  if (rowCount === 0) throw httpError(404, 'Session not found');
+  res.json({ ok: true });
+});
+
+// --- budget ----------------------------------------------------------------
+
+router.post('/:id/budget', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  requireFields(body, ['label']);
+  const { rows } = await query(
+    `insert into budget_items (event_id, label, category, planned_cents, actual_cents, paid, notes)
+     values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [
+      req.params.id,
+      String(body.label).trim(),
+      body.category ?? 'operations',
+      toInt(body.plannedCents, 0),
+      toInt(body.actualCents, 0),
+      Boolean(body.paid),
+      body.notes ?? null,
+    ],
+  );
+  await broadcastAnalytics();
+  res.status(201).json({ item: rows[0] });
+});
+
+router.patch('/budget/:itemId', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  const { rows } = await query(
+    `update budget_items set
+       label = coalesce($2, label),
+       category = coalesce($3, category),
+       planned_cents = coalesce($4, planned_cents),
+       actual_cents = coalesce($5, actual_cents),
+       paid = coalesce($6, paid),
+       notes = coalesce($7, notes)
+     where id = $1 returning *`,
+    [
+      req.params.itemId,
+      body.label ?? null,
+      body.category ?? null,
+      body.plannedCents === undefined ? null : toInt(body.plannedCents, 0),
+      body.actualCents === undefined ? null : toInt(body.actualCents, 0),
+      typeof body.paid === 'boolean' ? body.paid : null,
+      body.notes ?? null,
+    ],
+  );
+  if (!rows[0]) throw httpError(404, 'Budget line not found');
+  await broadcastAnalytics();
+  res.json({ item: rows[0] });
+});
+
+router.delete('/budget/:itemId', requireUser('admin'), async (req, res) => {
+  const { rowCount } = await query('delete from budget_items where id = $1', [req.params.itemId]);
+  if (rowCount === 0) throw httpError(404, 'Budget line not found');
+  await broadcastAnalytics();
+  res.json({ ok: true });
+});
+
+// --- attendees -------------------------------------------------------------
+
+router.get('/:id/attendees', requireUser('admin'), async (req, res) => {
+  const params = [req.params.id];
+  let filter = '';
+  if (req.query.status) {
+    params.push(req.query.status);
+    filter += ` and status = $${params.length}`;
+  }
+  if (req.query.q) {
+    params.push(`%${String(req.query.q).trim()}%`);
+    filter += ` and (attendee_name ilike $${params.length} or attendee_email ilike $${params.length})`;
+  }
+  const { rows } = await query(
+    `select * from registrations where event_id = $1${filter}
+      order by checked_in_at desc nulls last, created_at desc`,
+    params,
+  );
+  res.json({ attendees: rows });
+});
+
+router.post('/:id/attendees', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  requireFields(body, ['attendee_name', 'attendee_email']);
+  if (!String(body.attendee_email).includes('@')) throw httpError(400, 'That email does not look right');
+  const registration = await createRegistration({
+    eventId: req.params.id,
+    userId: body.userId || null,
+    name: body.attendee_name,
+    email: body.attendee_email,
+    company: body.company ?? null,
+    ticketType: body.ticket_type ?? 'general',
+    status: body.status ?? null,
+  });
+  res.status(201).json({ attendee: registration });
+});
+
+router.patch('/attendees/:registrationId', requireUser('admin'), async (req, res) => {
+  const body = req.body ?? {};
+  const { rows } = await query(
+    `update registrations set
+       attendee_name = coalesce($2, attendee_name),
+       attendee_email = coalesce($3, attendee_email),
+       company = coalesce($4, company),
+       ticket_type = coalesce($5, ticket_type),
+       status = coalesce($6, status)
+     where id = $1 returning *`,
+    [
+      req.params.registrationId,
+      body.attendee_name ?? null,
+      body.attendee_email ? String(body.attendee_email).trim().toLowerCase() : null,
+      body.company ?? null,
+      body.ticket_type ?? null,
+      body.status ?? null,
+    ],
+  );
+  if (!rows[0]) throw httpError(404, 'Attendee not found');
+  await broadcastAnalytics();
+  res.json({ attendee: rows[0] });
+});
+
+router.delete('/attendees/:registrationId', requireUser('admin'), async (req, res) => {
+  const { rowCount } = await query('delete from registrations where id = $1', [req.params.registrationId]);
+  if (rowCount === 0) throw httpError(404, 'Attendee not found');
+  await broadcastAnalytics();
+  res.json({ ok: true });
+});
+
+export default router;

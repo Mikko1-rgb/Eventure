@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, CircleCheck, MoreHorizontal, Ticket, Trash2, Undo2 } from 'lucide-react';
+import { Ban, CircleCheck, Mail, MoreHorizontal, Ticket, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -24,7 +24,12 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
     setBusy(registration.id);
     try {
       const result = await run();
-      toast.success(typeof successMessage === 'function' ? successMessage(result) : successMessage);
+      const message = typeof successMessage === 'function' ? successMessage(result) : successMessage;
+      if (message && typeof message === 'object' && 'type' in message) {
+        toast[message.type](message.text);
+      } else {
+        toast.success(message);
+      }
       onChanged?.();
     } catch (err) {
       toast.error(err.message);
@@ -130,6 +135,22 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
                         <Ticket /> View ticket
                       </Link>
                     </DropdownMenuItem>
+                    {person.status !== 'cancelled' && (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          act(
+                            person,
+                            () => api(`/api/registrations/${person.id}/resend`, { method: 'POST' }),
+                            (res) =>
+                              res?.emailDelivery?.sent
+                                ? { type: 'success', text: `Ticket emailed to ${person.attendee_email}` }
+                                : { type: 'warning', text: res?.emailDelivery?.message ?? 'Email could not be sent' },
+                          )
+                        }
+                      >
+                        <Mail /> Resend ticket email
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                     {person.status !== 'cancelled' && (
                       <>
@@ -142,7 +163,12 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
                                   method: 'PATCH',
                                   body: { status: person.status === 'waitlisted' ? 'confirmed' : 'waitlisted' },
                                 }),
-                              person.status === 'waitlisted' ? 'Moved to confirmed' : 'Moved to the waitlist',
+                              (res) => {
+                                if (person.status === 'waitlisted') return 'Moved to confirmed';
+                                return res?.promoted
+                                  ? `Moved to waitlist · ${res.promotedAttendee} moved off waitlist`
+                                  : 'Moved to the waitlist';
+                              },
                             )
                           }
                         >

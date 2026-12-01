@@ -3,14 +3,9 @@ import { Download } from 'lucide-react';
 import { BarList, ErrorNote, PageHeader, PageLoading, StatBand } from '@/components/shared.jsx';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { compact, dateShort, money } from '@/lib/format';
+import { compact, dateShort, downloadCsv, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
-
-function csvCell(value) {
-  const text = String(value ?? '');
-  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
 
 export default function ReportsPage() {
   const analytics = useApi('/api/analytics');
@@ -65,14 +60,7 @@ export default function ReportsPage() {
       ((event.budget_planned - event.budget_actual) / 100).toFixed(2),
     ]);
 
-    const csv = [header, ...lines].map((row) => row.map(csvCell).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `eventure-events-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(`eventure-events-${new Date().toISOString().slice(0, 10)}.csv`, header, lines);
   }
 
   return (

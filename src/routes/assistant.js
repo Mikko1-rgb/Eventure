@@ -5,8 +5,8 @@ import { httpError } from '../lib.js';
 
 const router = Router();
 
-const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.1-flash-lite,gemini-3.8-flash')
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-2.0-flash-lite,gemini-2.5-flash')
   .split(',')
   .map((model) => model.trim())
   .filter(Boolean);
@@ -190,8 +190,8 @@ function localAnswer(message, context) {
       .slice()
       .sort((a, b) => b.registered / Math.max(b.capacity, 1) - a.registered / Math.max(a.capacity, 1))[0];
     return best
-      ? `${best.title} is filling fastest right now at ${best.registered}/${best.capacity}. Open the Recommendations tab for events picked from your own history.`
-      : 'Nothing is scheduled yet. Create an event, then I can start recommending.';
+      ? `${best.title} is filling fastest right now at ${best.registered}/${best.capacity}. Check the Needs attention panel beside this chat for live priorities.`
+      : 'Nothing is scheduled yet. Create an event, then I can start tracking priorities.';
   }
   if (/how many|count|total|number/.test(text)) {
     return `Across the workspace: ${context.totals.events} events, ${context.totals.registrations} registrations, ${context.totals.checked_in} check-ins and ${context.totals.venues} venues.`;
@@ -206,47 +206,60 @@ function localAnswer(message, context) {
   return `I can answer questions about your schedule, registrations, check-ins, budget and venues. For example: "what is next on the calendar" or "how is the budget tracking". You have ${upcoming.length} upcoming event${upcoming.length === 1 ? '' : 's'} right now.`;
 }
 
-router.get('/recommendations', requireUser(), async (req, res) => {
-  const affinity = await query(
-    `select e.category, count(*)::int as weight
-       from registrations r join events e on e.id = r.event_id
-      where r.user_id = $1 and r.status <> 'cancelled'
-      group by e.category`,
-    [req.user.id],
-  );
-  const weights = Object.fromEntries(affinity.rows.map((row) => [row.category, row.weight]));
-
-  const { rows } = await query(
-    `select e.*, v.name as venue_name, v.city as venue_city,
-       (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered
-     from events e left join venues v on v.id = e.venue_id
-     where e.status in ('published', 'live') and e.starts_at > now()
-       and not exists (select 1 from registrations r2 where r2.event_id = e.id
-                       and r2.user_id = $1 and r2.status <> 'cancelled')
-     order by e.starts_at limit 20`,
-    [req.user.id],
-  );
+router.get('/recommendations', requireUser(), async (_req, res) => {
+  const { rows } = await query(`
+    select e.*, v.name as venue_name, v.city as venue_city,
+      (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+      (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
+      (select coalesce(sum(b.planned_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_planned,
+      (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual
+    from events e left join venues v on v.id = e.venue_id
+    where e.status in ('draft', 'published', 'live') and e.ends_at > now() - interval '1 day'
+    order by e.starts_at asc limit 25
+  `);
 
   const scored = rows
     .map((event) => {
       const daysAway = Math.max(0, (new Date(event.starts_at) - Date.now()) / 86400000);
-      const seatsLeft = Math.max(0, event.capacity - event.registered);
-      const seatRatio = event.capacity > 0 ? seatsLeft / event.capacity : 0;
-      const categoryWeight = weights[event.category] ?? 0;
-      const score = categoryWeight * 12 + seatRatio * 20 + Math.max(0, 14 - daysAway) * 1.5;
-
+      const fillRatio = event.capacity > 0 ? event.registered / event.capacity : 0;
       const reasons = [];
-      if (categoryWeight > 0) reasons.push(`you have attended ${categoryWeight} ${event.category} event${categoryWeight === 1 ? '' : 's'}`);
-      if (seatsLeft > 0 && seatRatio < 0.2) reasons.push('almost sold out');
-      if (daysAway <= 3) reasons.push('happening in the next few days');
-      if (reasons.length === 0) reasons.push('open seats and a date that fits');
+      let score = 0;
 
-      return { event, score: Math.round(score), reason: reasons.join(', ') };
+      if (event.status === 'live') {
+        score += 45;
+        reasons.push('live right now');
+      }
+      if (event.waitlisted > 0) {
+        score += 30 + Math.min(20, event.waitlisted * 2);
+        reasons.push(`${event.waitlisted} on waitlist`);
+      }
+      if (event.budget_actual > event.budget_planned) {
+        score += 25;
+        reasons.push(`${money(event.budget_actual - event.budget_planned)} over plan`);
+      }
+      if (event.status === 'draft') {
+        score += 15 + (daysAway <= 21 ? 15 : 0);
+        reasons.push('still a draft — publish to open RSVP');
+      }
+      if (fillRatio >= 0.85 && event.status !== 'draft') {
+        score += 18;
+        reasons.push(`${Math.round(fillRatio * 100)}% full`);
+      }
+      if (daysAway <= 3 && event.status === 'published') {
+        score += 15;
+        reasons.push('starts in the next few days');
+      }
+      if (reasons.length === 0) {
+        score += Math.max(1, Math.round(10 - daysAway));
+        reasons.push('upcoming on the schedule');
+      }
+
+      return { event, score: Math.round(score), reason: reasons.join(' · ') };
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, 4);
 
-  res.json({ recommendations: scored, hasHistory: Object.keys(weights).length > 0 });
+  res.json({ recommendations: scored, mode: 'operations' });
 });
 
 router.post('/chat', requireUser(), async (req, res) => {

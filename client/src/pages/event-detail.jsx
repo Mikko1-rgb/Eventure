@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Copy, Megaphone, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
+import { Copy, Download, ExternalLink, Megaphone, Pencil, Plus, QrCode, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import AttendeeTable from '@/components/attendee-table.jsx';
@@ -25,7 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
-import { dateLong, dateTime, money, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
+import { dateLong, dateTime, exportAttendeesCsv, money, range, statusLabel, statusTone, timeOnly, toInputDateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 
@@ -40,7 +41,7 @@ function Meta({ label, children }) {
   );
 }
 
-function SessionDialog({ open, onOpenChange, eventId, onSaved }) {
+function SessionDialog({ open, onOpenChange, eventId, session = null, onSaved }) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -49,19 +50,22 @@ function SessionDialog({ open, onOpenChange, eventId, onSaved }) {
     setPending(true);
     setError('');
     const form = new FormData(submitEvent.currentTarget);
+    const body = {
+      title: form.get('title'),
+      startsAt: new Date(form.get('startsAt')).toISOString(),
+      endsAt: new Date(form.get('endsAt')).toISOString(),
+      room: form.get('room') || null,
+      speaker: form.get('speaker') || null,
+      capacity: form.get('capacity') ? Number(form.get('capacity')) : null,
+    };
     try {
-      await api(`/api/events/${eventId}/sessions`, {
-        method: 'POST',
-        body: {
-          title: form.get('title'),
-          startsAt: new Date(form.get('startsAt')).toISOString(),
-          endsAt: new Date(form.get('endsAt')).toISOString(),
-          room: form.get('room') || null,
-          speaker: form.get('speaker') || null,
-          capacity: form.get('capacity') ? Number(form.get('capacity')) : null,
-        },
-      });
-      toast.success('Added to the schedule');
+      if (session) {
+        await api(`/api/events/sessions/${session.id}`, { method: 'PATCH', body });
+        toast.success('Schedule slot updated');
+      } else {
+        await api(`/api/events/${eventId}/sessions`, { method: 'POST', body });
+        toast.success('Added to the schedule');
+      }
       onOpenChange(false);
       onSaved();
     } catch (err) {
@@ -75,37 +79,49 @@ function SessionDialog({ open, onOpenChange, eventId, onSaved }) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add a slot</DialogTitle>
+          <DialogTitle>{session ? 'Edit slot' : 'Add a slot'}</DialogTitle>
           <DialogDescription>A talk, a set, a break — anything that has a room and a time.</DialogDescription>
         </DialogHeader>
-        <form className="grid gap-4" onSubmit={submit}>
+        <form key={session?.id ?? (open ? 'new' : 'closed')} className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-1.5">
             <Label htmlFor="session-title">Title</Label>
-            <Input id="session-title" name="title" placeholder="Doors and drinks" required autoFocus />
+            <Input id="session-title" name="title" defaultValue={session?.title ?? ''} placeholder="Doors and drinks" required autoFocus />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="session-start">Starts</Label>
-              <Input id="session-start" name="startsAt" type="datetime-local" required />
+              <Input
+                id="session-start"
+                name="startsAt"
+                type="datetime-local"
+                defaultValue={session ? toInputDateTime(session.starts_at) : ''}
+                required
+              />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="session-end">Ends</Label>
-              <Input id="session-end" name="endsAt" type="datetime-local" required />
+              <Input
+                id="session-end"
+                name="endsAt"
+                type="datetime-local"
+                defaultValue={session ? toInputDateTime(session.ends_at) : ''}
+                required
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="session-room">Room</Label>
-              <Input id="session-room" name="room" placeholder="Main hall" />
+              <Input id="session-room" name="room" defaultValue={session?.room ?? ''} placeholder="Main hall" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="session-speaker">Who is on</Label>
-              <Input id="session-speaker" name="speaker" placeholder="Speaker or act" />
+              <Input id="session-speaker" name="speaker" defaultValue={session?.speaker ?? ''} placeholder="Speaker or act" />
             </div>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="session-capacity">Room capacity (optional)</Label>
-            <Input id="session-capacity" name="capacity" type="number" min={0} />
+            <Input id="session-capacity" name="capacity" type="number" min={0} defaultValue={session?.capacity ?? ''} />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
@@ -113,7 +129,7 @@ function SessionDialog({ open, onOpenChange, eventId, onSaved }) {
               Cancel
             </Button>
             <Button type="submit" disabled={pending}>
-              {pending ? 'Adding…' : 'Add to schedule'}
+              {pending ? 'Saving…' : session ? 'Save changes' : 'Add to schedule'}
             </Button>
           </DialogFooter>
         </form>
@@ -134,7 +150,7 @@ function AddAttendeeDialog({ open, onOpenChange, eventId, onSaved }) {
     setError('');
     const form = new FormData(submitEvent.currentTarget);
     try {
-      await api(`/api/events/${eventId}/attendees`, {
+      const { attendee, emailDelivery } = await api(`/api/events/${eventId}/attendees`, {
         method: 'POST',
         body: {
           attendee_name: form.get('name'),
@@ -144,7 +160,13 @@ function AddAttendeeDialog({ open, onOpenChange, eventId, onSaved }) {
           status,
         },
       });
-      toast.success('Attendee added');
+      if (attendee.status === 'waitlisted') {
+        toast.warning(`Room is full; ${attendee.attendee_name} was added to the waitlist.`);
+      } else if (emailDelivery?.sent) {
+        toast.success('Attendee added and ticket emailed.');
+      } else {
+        toast.warning(`Attendee added. ${emailDelivery?.message ?? 'Ticket email could not be sent.'}`);
+      }
       onOpenChange(false);
       onSaved();
     } catch (err) {
@@ -230,11 +252,17 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
     setError('');
     const form = new FormData(submitEvent.currentTarget);
     try {
-      const { sent } = await api(`/api/events/${eventId}/announce`, {
+      const res = await api(`/api/events/${eventId}/announce`, {
         method: 'POST',
         body: { title: form.get('title'), body: form.get('body'), kind },
       });
-      toast.success(sent ? `Sent to ${sent} attendee${sent === 1 ? '' : 's'}` : 'Nobody is registered yet');
+      if (res.total === 0) {
+        toast('Nobody is registered yet');
+      } else if (!res.configured || res.failed > 0) {
+        toast.warning(res.message);
+      } else {
+        toast.success(res.message || `Emailed ${res.sent} guest${res.sent === 1 ? '' : 's'}`);
+      }
       onOpenChange(false);
       onSent?.();
     } catch (err) {
@@ -249,7 +277,7 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Message every attendee</DialogTitle>
-          <DialogDescription>Delivered to the bell of everyone with a confirmed or pending place.</DialogDescription>
+          <DialogDescription>Emailed via SMTP to everyone with a confirmed or pending RSVP.</DialogDescription>
         </DialogHeader>
         <form className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-1.5">
@@ -289,8 +317,71 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
   );
 }
 
+function InviteQrDialog({ open, onOpenChange, title, inviteUrl }) {
+  const [qrUrl, setQrUrl] = useState('');
+
+  useEffect(() => {
+    if (!open || !inviteUrl) return;
+    let cancelled = false;
+    QRCode.toDataURL(inviteUrl, {
+      margin: 1,
+      width: 480,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#14120f', light: '#f7f4ec' },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setQrUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, inviteUrl]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Invitation QR code</DialogTitle>
+          <DialogDescription>Guests can scan this to open {title} and RSVP without an account.</DialogDescription>
+        </DialogHeader>
+        <div className="grid place-items-center py-2">
+          {qrUrl ? (
+            <img
+              src={qrUrl}
+              alt={`Invitation QR code for ${title}`}
+              width={240}
+              height={240}
+              className="rounded-md border border-border bg-[#f7f4ec] p-2"
+            />
+          ) : (
+            <div className="grid size-60 place-items-center rounded-md border border-dashed text-xs text-muted-foreground">
+              Generating QR…
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          {qrUrl && (
+            <Button asChild>
+              <a href={qrUrl} download="event-invite-qr.png">
+                <Download /> Download PNG
+              </a>
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function EventDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isOrganizerAccount = isOrganizer(user);
 
@@ -301,8 +392,10 @@ export default function EventDetailPage() {
   const [tab, setTab] = useState('overview');
   const [editing, setEditing] = useState(false);
   const [addingSession, setAddingSession] = useState(false);
+  const [editingSession, setEditingSession] = useState(null);
   const [addingAttendee, setAddingAttendee] = useState(false);
   const [announcing, setAnnouncing] = useState(false);
+  const [showingInviteQr, setShowingInviteQr] = useState(false);
   const [search, setSearch] = useState('');
 
   const event = detail.data?.event;
@@ -349,6 +442,17 @@ export default function EventDetailPage() {
       await api(`/api/events/sessions/${sessionId}`, { method: 'DELETE' });
       toast.success('Slot removed');
       detail.reload();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
+  async function deleteEvent() {
+    if (!window.confirm(`Delete "${event.title}"? This removes its schedule, registrations, and budget lines.`)) return;
+    try {
+      await api(`/api/events/${id}`, { method: 'DELETE' });
+      toast.success('Event deleted');
+      navigate('/app/events', { replace: true });
     } catch (err) {
       toast.error(err.message);
     }
@@ -404,6 +508,9 @@ export default function EventDetailPage() {
             <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
               <Megaphone /> Message attendees
             </Button>
+            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={deleteEvent}>
+              <Trash2 /> Delete
+            </Button>
             {event.status === 'draft' && (
               <Button size="sm" onClick={() => setStatus('published')}>
                 Publish
@@ -426,12 +533,36 @@ export default function EventDetailPage() {
       <section className="mt-5 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">Invitation link</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Anyone with this link can view the event and RSVP without an account.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold">Invitation link</h2>
+              {event.status === 'draft' && <Badge variant="muted">Draft — hidden until published</Badge>}
+              {event.status === 'cancelled' && <Badge variant="destructive">Cancelled — link inactive</Badge>}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {event.status === 'draft'
+                ? 'Publish this event so guests can open the link and RSVP without an account.'
+                : event.status === 'cancelled'
+                  ? 'Cancelled events do not accept public RSVPs.'
+                  : 'Anyone with this link can view the event and RSVP without an account.'}
+            </p>
           </div>
-          <Button size="sm" variant="outline" onClick={copyInviteLink}>
-            <Copy /> Copy link
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {['published', 'live', 'completed'].includes(event.status) && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setShowingInviteQr(true)}>
+                  <QrCode /> Show QR
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <a href={inviteUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink /> Open link
+                  </a>
+                </Button>
+              </>
+            )}
+            <Button size="sm" variant="outline" onClick={copyInviteLink}>
+              <Copy /> Copy link
+            </Button>
+          </div>
         </div>
         <Input className="mt-3" aria-label="Event invitation link" readOnly value={inviteUrl} onFocus={(event) => event.target.select()} />
       </section>
@@ -477,7 +608,14 @@ export default function EventDetailPage() {
               <dl className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <Meta label="Venue">{event.venue_name ?? 'Not set'}</Meta>
                 <Meta label="City">{event.venue_city ?? '—'}</Meta>
-                <Meta label="Capacity">{event.capacity}</Meta>
+                <Meta label="Capacity">
+                  <span>{event.capacity}</span>
+                  {event.venue_capacity > 0 && event.capacity > event.venue_capacity && (
+                    <span className="block text-xs text-apricot">
+                      Exceeds venue limit ({event.venue_capacity})
+                    </span>
+                  )}
+                </Meta>
                 <Meta label="Starts">{dateTime(event.starts_at)}</Meta>
                 <Meta label="Ends">{dateTime(event.ends_at)}</Meta>
                 <Meta label="Seats left">{Math.max(0, event.capacity - event.registered)}</Meta>
@@ -557,14 +695,24 @@ export default function EventDetailPage() {
                             <span className="text-sm font-medium">{session.title}</span>
                             {session.room && <Badge variant="outline">{session.room}</Badge>}
                             {isOrganizerAccount && (
-                              <button
-                                type="button"
-                                onClick={() => removeSession(session.id)}
-                                className="ml-auto text-muted-foreground hover:text-destructive"
-                                aria-label={`Remove ${session.title}`}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
+                              <span className="ml-auto flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSession(session)}
+                                  className="text-muted-foreground hover:text-foreground"
+                                  aria-label={`Edit ${session.title}`}
+                                >
+                                  <Pencil className="size-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeSession(session.id)}
+                                  className="text-muted-foreground hover:text-destructive"
+                                  aria-label={`Remove ${session.title}`}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
+                              </span>
                             )}
                           </div>
                           {session.speaker && (
@@ -593,9 +741,19 @@ export default function EventDetailPage() {
               <span className="text-xs text-muted-foreground">
                 {filteredAttendees.length} of {attendees.length}
               </span>
-              <Button size="sm" className="ml-auto" onClick={() => setAddingAttendee(true)}>
-                <UserPlus /> Add attendee
-              </Button>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={filteredAttendees.length === 0}
+                  onClick={() => exportAttendeesCsv(`${event.slug}-attendees.csv`, filteredAttendees)}
+                >
+                  <Download /> Export CSV
+                </Button>
+                <Button size="sm" onClick={() => setAddingAttendee(true)}>
+                  <UserPlus /> Add attendee
+                </Button>
+              </div>
             </div>
             <div className="overflow-hidden rounded-lg border bg-card">
               <AttendeeTable
@@ -640,6 +798,13 @@ export default function EventDetailPage() {
         eventId={id}
         onSaved={() => detail.reload()}
       />
+      <SessionDialog
+        open={Boolean(editingSession)}
+        onOpenChange={(open) => !open && setEditingSession(null)}
+        eventId={id}
+        session={editingSession}
+        onSaved={() => detail.reload()}
+      />
       <AddAttendeeDialog
         open={addingAttendee}
         onOpenChange={setAddingAttendee}
@@ -650,6 +815,12 @@ export default function EventDetailPage() {
         }}
       />
       <AnnounceDialog open={announcing} onOpenChange={setAnnouncing} eventId={id} />
+      <InviteQrDialog
+        open={showingInviteQr}
+        onOpenChange={setShowingInviteQr}
+        title={event.title}
+        inviteUrl={inviteUrl}
+      />
     </div>
   );
 }

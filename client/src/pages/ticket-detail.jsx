@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CircleCheck, Printer } from 'lucide-react';
+import { ArrowLeft, CircleCheck, Mail, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ErrorNote, PageLoading } from '@/components/shared.jsx';
@@ -13,12 +14,26 @@ export default function TicketDetailPage() {
   const { id } = useParams();
   const registration = useApi(`/api/registrations/${id}`);
   const qr = useApi(`/api/registrations/${id}/qr`);
+  const [resending, setResending] = useState(false);
 
   if (registration.loading && !registration.data) return <PageLoading rows={2} />;
   if (registration.error) return <ErrorNote error={registration.error} />;
   if (!registration.data) return null;
 
   const ticket = registration.data.registration;
+
+  async function resendEmail() {
+    setResending(true);
+    try {
+      const { emailDelivery } = await api(`/api/registrations/${ticket.id}/resend`, { method: 'POST' });
+      if (emailDelivery?.sent) toast.success(`Ticket emailed to ${ticket.attendee_email}`);
+      else toast.warning(emailDelivery?.message ?? 'Email could not be sent');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setResending(false);
+    }
+  }
 
   async function cancel() {
     if (!window.confirm('Cancel this registration? The seat goes to the next person waiting.')) return;
@@ -40,6 +55,11 @@ export default function TicketDetailPage() {
           </Link>
         </Button>
         <div className="flex gap-2">
+          {ticket.status !== 'cancelled' && (
+            <Button variant="outline" size="sm" onClick={resendEmail} disabled={resending}>
+              <Mail /> {resending ? 'Sending…' : 'Resend email'}
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => window.print()}>
             <Printer /> Print
           </Button>

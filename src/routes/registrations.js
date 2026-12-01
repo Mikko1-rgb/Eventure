@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
-import { httpError, requireFields } from '../lib.js';
-import { ticketQrDataUrl } from '../mail.js';
+import { httpError, requireFields, toInt } from '../lib.js';
+import { ticketQrDataUrl, deliverTicketEmail } from '../mail.js';
 import { broadcastAnalytics } from '../notify.js';
 import { createRegistration, cancelRegistration, deliverWaitlistPromotion } from '../registrations.js';
 
@@ -53,14 +53,64 @@ router.get('/all', requireUser('admin'), async (req, res) => {
     params.push(`%${String(req.query.q).trim()}%`);
     where.push(`(r.attendee_name ilike $${params.length} or r.attendee_email ilike $${params.length} or r.ticket_code ilike $${params.length})`);
   }
+
+  const limit = Math.min(500, Math.max(1, toInt(req.query.limit, 100)));
+  const offset = Math.max(0, toInt(req.query.offset, 0));
+  const whereClause = where.length ? `where ${where.join(' and ')}` : '';
+
+  const [listResult, summaryResult] = await Promise.all([
+    query(
+      `select r.*, e.title as event_title, e.starts_at
+         from registrations r join events e on e.id = r.event_id
+        ${whereClause}
+        order by r.created_at desc
+        limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, limit, offset],
+    ),
+    query(
+      `select count(*)::int as total,
+              count(*) filter (where r.checked_in_at is not null and r.checked_out_at is null)::int as checked_in,
+              count(*) filter (where r.status = 'waitlisted')::int as waitlisted
+         from registrations r
+        ${whereClause}`,
+      params,
+    ),
+  ]);
+
+  const summary = summaryResult.rows[0] ?? { total: 0, checked_in: 0, waitlisted: 0 };
+  res.json({
+    registrations: listResult.rows,
+    total: summary.total,
+    checkedIn: summary.checked_in,
+    waitlisted: summary.waitlisted,
+    limit,
+    offset,
+  });
+});
+
+router.get('/attendance', requireUser('admin'), async (req, res) => {
+  const limit = Math.min(40, Math.max(1, toInt(req.query.limit, 8)));
+  const params = [];
+  const where = [];
+  if (req.query.eventId) {
+    params.push(req.query.eventId);
+    where.push(`a.event_id = $${params.length}`);
+  }
+  params.push(limit);
+
   const { rows } = await query(
-    `select r.*, e.title as event_title, e.starts_at
-       from registrations r join events e on e.id = r.event_id
+    `select a.id, a.event_id as "eventId", a.action, a.method, a.created_at as at,
+            r.attendee_name as "attendeeName", r.ticket_type as "ticketType",
+            e.title as "eventTitle"
+       from attendance_logs a
+       join registrations r on r.id = a.registration_id
+       join events e on e.id = a.event_id
       ${where.length ? `where ${where.join(' and ')}` : ''}
-      order by r.created_at desc limit 500`,
+      order by a.created_at desc
+      limit $${params.length}`,
     params,
   );
-  res.json({ registrations: rows });
+  res.json({ entries: rows });
 });
 
 router.get('/:id', requireUser(), async (req, res) => {
@@ -90,6 +140,25 @@ router.get('/:id/qr', requireUser(), async (req, res) => {
   }
   const dataUrl = await ticketQrDataUrl(registration.ticket_code);
   res.json({ code: registration.ticket_code, dataUrl });
+});
+
+router.post('/:id/resend', requireUser('admin'), async (req, res) => {
+  const { rows } = await query(
+    `select r.*, e.title as event_title
+       from registrations r
+       join events e on e.id = r.event_id
+      where r.id = $1`,
+    [req.params.id],
+  );
+  const registration = rows[0];
+  if (!registration) throw httpError(404, 'Ticket not found');
+  if (registration.status === 'cancelled') throw httpError(400, 'Cancelled tickets cannot be emailed');
+
+  const { emailDelivery } = await deliverTicketEmail({
+    event: { id: registration.event_id, title: registration.event_title },
+    registration,
+  });
+  res.json({ emailDelivery });
 });
 
 router.post('/:id/cancel', requireUser(), async (req, res) => {

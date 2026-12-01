@@ -50,8 +50,9 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
   const fallback = defaultTimes(event);
   const [category, setCategory] = useState(event?.category ?? 'conference');
   const [status, setStatus] = useState(event?.status ?? 'draft');
-  const [venueId, setVenueId] = useState(event?.venue_id ?? '');
+  const [venueId, setVenueId] = useState(event?.venue_id || '__none__');
   const [accent, setAccent] = useState(event?.accent ?? 'indigo');
+  const [capacity, setCapacity] = useState(String(event?.capacity ?? 100));
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -59,10 +60,15 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
   useEffect(() => {
     setCategory(event?.category ?? 'conference');
     setStatus(event?.status ?? 'draft');
-    setVenueId(event?.venue_id ?? '');
+    setVenueId(event?.venue_id || '__none__');
     setAccent(event?.accent ?? 'indigo');
+    setCapacity(String(event?.capacity ?? 100));
     setError('');
   }, [event, open]);
+
+  const selectedVenue = venues.find((venue) => venue.id === venueId);
+  const overVenueCapacity =
+    selectedVenue && selectedVenue.capacity > 0 && Number(capacity || 0) > selectedVenue.capacity;
 
   async function submit(submitEvent) {
     submitEvent.preventDefault();
@@ -80,8 +86,8 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
       category,
       status,
       accent,
-      venueId: venueId || null,
-      capacity: Number(form.get('capacity') || 0),
+      venueId: venueId && venueId !== '__none__' ? venueId : null,
+      capacity: Number(capacity || 0),
       startsAt: startsRaw ? new Date(startsRaw).toISOString() : undefined,
       endsAt: endsRaw ? new Date(endsRaw).toISOString() : undefined,
     };
@@ -110,7 +116,7 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
           </DialogDescription>
         </DialogHeader>
 
-        <form className="grid gap-4" onSubmit={submit}>
+        <form key={event?.id ?? (open ? 'new' : 'closed')} className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-1.5">
             <Label htmlFor="event-title">Title</Label>
             <Input id="event-title" name="title" defaultValue={event?.title ?? ''} required autoFocus />
@@ -161,6 +167,7 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
                   <SelectValue placeholder="No venue yet" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="__none__">No venue yet</SelectItem>
                   {venues.map((venue) => (
                     <SelectItem key={venue.id} value={venue.id}>
                       {venue.name}
@@ -188,8 +195,14 @@ export default function EventFormDialog({ open, onOpenChange, event = null, venu
                 name="capacity"
                 type="number"
                 min={0}
-                defaultValue={event?.capacity ?? 100}
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value)}
               />
+              {overVenueCapacity && (
+                <p className="text-xs text-apricot">
+                  Exceeds {selectedVenue.name}&apos;s capacity ({selectedVenue.capacity}).
+                </p>
+              )}
             </div>
 
             <div className="grid gap-1.5">

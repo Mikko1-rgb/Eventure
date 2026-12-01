@@ -94,3 +94,111 @@ export async function deliverTicketEmail({ event, registration, qrDataUrl = null
     };
   }
 }
+
+export function isMailConfigured() {
+  return Boolean(getTransport());
+}
+
+const KIND_LABELS = {
+  info: 'Event update',
+  success: 'Good news',
+  warning: 'Heads up',
+  alert: 'Important update',
+};
+
+export async function deliverAnnouncementEmails({ event, recipients, title, body = null, kind = 'info' }) {
+  const uniqueRecipients = [];
+  const seen = new Set();
+  for (const recipient of recipients ?? []) {
+    const email = String(recipient?.attendee_email ?? '').trim().toLowerCase();
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    uniqueRecipients.push({ ...recipient, attendee_email: email });
+  }
+
+  let configured;
+  try {
+    configured = getTransport();
+  } catch (error) {
+    console.error('SMTP configuration error:', error);
+    return {
+      configured: false,
+      sent: 0,
+      failed: uniqueRecipients.length,
+      total: uniqueRecipients.length,
+      message: error.message,
+    };
+  }
+
+  if (!configured) {
+    return {
+      configured: false,
+      sent: 0,
+      failed: 0,
+      total: uniqueRecipients.length,
+      message: uniqueRecipients.length
+        ? `Email is not configured. ${uniqueRecipients.length} guest${uniqueRecipients.length === 1 ? '' : 's'} could not be emailed.`
+        : 'Nobody is registered yet.',
+    };
+  }
+
+  if (uniqueRecipients.length === 0) {
+    return { configured: true, sent: 0, failed: 0, total: 0, message: 'Nobody is registered yet.' };
+  }
+
+  const { transport: mailer, from } = configured;
+  const cleanTitle = String(title ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const cleanEventTitle = String(event?.title ?? 'your event').replace(/[\r\n]+/g, ' ').trim();
+  const kindLabel = KIND_LABELS[kind] ?? KIND_LABELS.info;
+  const bodyText = body ? String(body).trim() : '';
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const recipient of uniqueRecipients) {
+    const safeName = escapeHtml(recipient.attendee_name || 'Guest');
+    const safeBody = bodyText ? `<p>${escapeHtml(bodyText).replace(/\r?\n/g, '<br>')}</p>` : '';
+    const text = [
+      `Hi ${recipient.attendee_name || 'Guest'},`,
+      '',
+      `${kindLabel} for ${cleanEventTitle}: ${cleanTitle}`,
+      bodyText ? `\n${bodyText}` : '',
+      recipient.ticket_code ? `\nYour ticket code: ${recipient.ticket_code}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const html = [
+      `<p>Hi ${safeName},</p>`,
+      `<p><strong>${escapeHtml(kindLabel)} — ${escapeHtml(cleanEventTitle)}</strong></p>`,
+      `<p><strong>${escapeHtml(cleanTitle)}</strong></p>`,
+      safeBody,
+      recipient.ticket_code ? `<p>Ticket code: <strong>${escapeHtml(recipient.ticket_code)}</strong></p>` : '',
+    ].join('');
+
+    try {
+      await mailer.sendMail({
+        from,
+        to: recipient.attendee_email,
+        subject: `${cleanEventTitle}: ${cleanTitle}`,
+        text,
+        html,
+      });
+      sent += 1;
+    } catch (error) {
+      failed += 1;
+      console.error(`Announcement email delivery failed for ${recipient.attendee_email}:`, error);
+    }
+  }
+
+  return {
+    configured: true,
+    sent,
+    failed,
+    total: uniqueRecipients.length,
+    message:
+      failed === 0
+        ? `Sent email to ${sent} guest${sent === 1 ? '' : 's'}.`
+        : `Sent ${sent} of ${uniqueRecipients.length} emails (${failed} failed).`,
+  };
+}

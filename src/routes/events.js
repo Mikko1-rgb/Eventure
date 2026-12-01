@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { query } from '../db.js';
+import { query, withTransaction } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
-import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES, BUDGET_CATEGORIES } from '../lib.js';
+import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES, BUDGET_CATEGORIES, TICKET_TYPES } from '../lib.js';
 import { broadcastAnalytics, notify } from '../notify.js';
-import { deliverTicketEmail } from '../mail.js';
-import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistPromotion } from '../registrations.js';
+import { deliverAnnouncementEmails, deliverTicketEmail } from '../mail.js';
+import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistPromotion, updateRegistration } from '../registrations.js';
 
 const router = Router();
 
@@ -120,40 +120,95 @@ router.post('/', requireUser('admin'), async (req, res) => {
 
 router.patch('/:id', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
-  const startsAt = body.startsAt === undefined ? null : parseDate(body.startsAt, 'Start');
-  const endsAt = body.endsAt === undefined ? null : parseDate(body.endsAt, 'End');
+  const hasVenueId = Object.hasOwn(body, 'venueId');
+  const venueId = body.venueId || null;
+  const capacity = body.capacity === undefined ? null : toInt(body.capacity, 0);
 
-  const { rows } = await query(
-    `update events set
-       title = coalesce($2, title),
-       summary = coalesce($3, summary),
-       description = coalesce($4, description),
-       category = coalesce($5, category),
-       venue_id = coalesce($6, venue_id),
-       starts_at = coalesce($7, starts_at),
-       ends_at = coalesce($8, ends_at),
-       capacity = coalesce($9, capacity),
-       status = coalesce($10, status),
-       accent = coalesce($11, accent),
-       updated_at = now()
-     where id = $1 returning *`,
-    [
-      req.params.id,
-      body.title ?? null,
-      body.summary ?? null,
-      body.description ?? null,
-      body.category ?? null,
-      body.venueId || null,
-      startsAt,
-      endsAt,
-      body.capacity === undefined ? null : toInt(body.capacity, 0),
-      EVENT_STATUSES.includes(body.status) ? body.status : null,
-      body.accent ?? null,
-    ],
-  );
-  if (!rows[0]) throw httpError(404, 'Event not found');
+  const { event, promoted } = await withTransaction(async (client) => {
+    const { rows: existingRows } = await client.query(
+      'select starts_at, ends_at, capacity from events where id = $1 for update',
+      [req.params.id],
+    );
+    const existing = existingRows[0];
+    if (!existing) throw httpError(404, 'Event not found');
+
+    const startsAt = body.startsAt === undefined ? null : parseDate(body.startsAt, 'Start');
+    const endsAt = body.endsAt === undefined ? null : parseDate(body.endsAt, 'End');
+    const nextStart = startsAt ?? new Date(existing.starts_at);
+    const nextEnd = endsAt ?? new Date(existing.ends_at);
+    if (nextEnd <= nextStart) throw httpError(400, 'The end has to come after the start');
+
+    const { rows } = await client.query(
+      `update events set
+         title = coalesce($2, title),
+         summary = coalesce($3, summary),
+         description = coalesce($4, description),
+         category = coalesce($5, category),
+         venue_id = case when $12::boolean then $6::uuid else venue_id end,
+         starts_at = coalesce($7, starts_at),
+         ends_at = coalesce($8, ends_at),
+         capacity = coalesce($9, capacity),
+         status = coalesce($10, status),
+         accent = coalesce($11, accent),
+         updated_at = now()
+       where id = $1 returning *`,
+      [
+        req.params.id,
+        body.title ?? null,
+        body.summary ?? null,
+        body.description ?? null,
+        body.category ?? null,
+        venueId,
+        startsAt,
+        endsAt,
+        capacity,
+        EVENT_STATUSES.includes(body.status) ? body.status : null,
+        body.accent ?? null,
+        hasVenueId,
+      ],
+    );
+    const updatedEvent = rows[0];
+    let newlyPromoted = [];
+
+    if (capacity !== null && capacity > existing.capacity) {
+      const { rows: countRows } = await client.query(
+        `select count(*)::int as taken from registrations
+          where event_id = $1 and status in ('confirmed', 'pending')`,
+        [req.params.id],
+      );
+      const availableSeats = Math.max(0, capacity - countRows[0].taken);
+      if (availableSeats > 0) {
+        const { rows: promotedRows } = await client.query(
+          `with next_waitlisted as (
+             select id from registrations
+              where event_id = $1 and status = 'waitlisted'
+              order by created_at asc, id asc
+              limit $2
+              for update
+           )
+           update registrations r set status = 'confirmed'
+             from next_waitlisted w
+            where r.id = w.id
+            returning r.*`,
+          [req.params.id, availableSeats],
+        );
+        newlyPromoted = promotedRows.sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id),
+        );
+      }
+    }
+
+    return { event: updatedEvent, promoted: newlyPromoted };
+  });
+
+  const emailDeliveries = await Promise.all(promoted.map((registration) => deliverWaitlistPromotion(registration)));
   await broadcastAnalytics();
-  res.json({ event: rows[0] });
+  res.json({
+    event,
+    promoted: promoted.length,
+    promotedAttendees: promoted.map((registration) => registration.attendee_name),
+    emailDeliveries,
+  });
 });
 
 router.delete('/:id', requireUser('admin'), async (req, res) => {
@@ -168,19 +223,45 @@ router.delete('/:id', requireUser('admin'), async (req, res) => {
 router.post('/:id/announce', requireUser('admin'), async (req, res) => {
   const { title, body, kind } = req.body ?? {};
   requireFields(req.body ?? {}, ['title']);
+
+  const { rows: eventRows } = await query('select id, title from events where id = $1', [req.params.id]);
+  const event = eventRows[0];
+  if (!event) throw httpError(404, 'Event not found');
+
   const { rows } = await query(
-    `select distinct user_id from registrations
-      where event_id = $1 and user_id is not null and status in ('confirmed', 'pending')`,
+    `select id, user_id, attendee_name, attendee_email, ticket_code
+       from registrations
+      where event_id = $1 and status in ('confirmed', 'pending')`,
     [req.params.id],
   );
-  const sent = await notify({
-    userIds: rows.map((row) => row.user_id),
-    eventId: req.params.id,
+
+  const userIds = rows.map((row) => row.user_id).filter(Boolean);
+  const inAppSent = userIds.length
+    ? await notify({
+        userIds,
+        eventId: req.params.id,
+        title,
+        body: body ?? null,
+        kind: kind ?? 'info',
+      })
+    : 0;
+
+  const delivery = await deliverAnnouncementEmails({
+    event,
+    recipients: rows,
     title,
     body: body ?? null,
     kind: kind ?? 'info',
   });
-  res.json({ sent });
+
+  res.json({
+    total: delivery.total,
+    sent: delivery.sent,
+    failed: delivery.failed,
+    configured: delivery.configured,
+    message: delivery.message,
+    inAppSent,
+  });
 });
 
 // --- agenda ----------------------------------------------------------------
@@ -211,6 +292,22 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
 
 router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
+  const { rows: existingRows } = await query('select starts_at, ends_at from event_sessions where id = $1', [
+    req.params.sessionId,
+  ]);
+  const existing = existingRows[0];
+  if (!existing) throw httpError(404, 'Session not found');
+
+  const startsAt = body.startsAt ? parseDate(body.startsAt, 'Session start') : null;
+  const endsAt = body.endsAt ? parseDate(body.endsAt, 'Session end') : null;
+  const nextStart = startsAt ?? new Date(existing.starts_at);
+  const nextEnd = endsAt ?? new Date(existing.ends_at);
+  if (nextEnd <= nextStart) throw httpError(400, 'The session end has to come after its start');
+
+  const hasCapacity = Object.hasOwn(body, 'capacity');
+  const capacity =
+    body.capacity === undefined || body.capacity === null || body.capacity === '' ? null : toInt(body.capacity, null);
+
   const { rows } = await query(
     `update event_sessions set
        title = coalesce($2, title),
@@ -218,18 +315,19 @@ router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
        ends_at = coalesce($4, ends_at),
        room = coalesce($5, room),
        speaker = coalesce($6, speaker),
-       capacity = coalesce($7, capacity),
+       capacity = case when $9::boolean then $7 else capacity end,
        notes = coalesce($8, notes)
      where id = $1 returning *`,
     [
       req.params.sessionId,
       body.title ?? null,
-      body.startsAt ? parseDate(body.startsAt, 'Session start') : null,
-      body.endsAt ? parseDate(body.endsAt, 'Session end') : null,
+      startsAt,
+      endsAt,
       body.room ?? null,
       body.speaker ?? null,
-      body.capacity === undefined || body.capacity === '' ? null : toInt(body.capacity, null),
+      capacity,
       body.notes ?? null,
+      hasCapacity,
     ],
   );
   if (!rows[0]) throw httpError(404, 'Session not found');
@@ -344,54 +442,50 @@ router.get('/:id/attendees', requireUser('admin'), async (req, res) => {
 router.post('/:id/attendees', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
   requireFields(body, ['attendee_name', 'attendee_email']);
-  if (!String(body.attendee_email).includes('@')) throw httpError(400, 'That email does not look right');
+  const email = String(body.attendee_email).trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw httpError(400, 'That email does not look right');
+  }
+  const ticketType = body.ticket_type ?? 'general';
+  if (!TICKET_TYPES.includes(ticketType)) throw httpError(400, 'Unknown ticket type');
+  const { rows: eventRows } = await query('select id, title from events where id = $1', [req.params.id]);
+  const event = eventRows[0];
+  if (!event) throw httpError(404, 'Event not found');
+
   const registration = await createRegistration({
     eventId: req.params.id,
     userId: body.userId || null,
     name: body.attendee_name,
-    email: body.attendee_email,
+    email,
     company: body.company ?? null,
-    ticketType: body.ticket_type ?? 'general',
+    ticketType,
     status: body.status ?? null,
   });
-  res.status(201).json({ attendee: registration });
+  const { emailDelivery } = await deliverTicketEmail({ event, registration });
+  res.status(201).json({ attendee: registration, emailDelivery });
 });
 
 router.patch('/attendees/:registrationId', requireUser('admin'), async (req, res) => {
-  const body = req.body ?? {};
-  const { rows: existingRows } = await query('select status from registrations where id = $1', [
+  const { attendee, previousStatus, event, promoted } = await updateRegistration(
     req.params.registrationId,
-  ]);
-  const previousStatus = existingRows[0]?.status ?? null;
-
-  const { rows } = await query(
-    `update registrations set
-       attendee_name = coalesce($2, attendee_name),
-       attendee_email = coalesce($3, attendee_email),
-       company = coalesce($4, company),
-       ticket_type = coalesce($5, ticket_type),
-       status = coalesce($6, status)
-     where id = $1 returning *`,
-    [
-      req.params.registrationId,
-      body.attendee_name ?? null,
-      body.attendee_email ? String(body.attendee_email).trim().toLowerCase() : null,
-      body.company ?? null,
-      body.ticket_type ?? null,
-      body.status ?? null,
-    ],
+    req.body ?? {},
   );
-  if (!rows[0]) throw httpError(404, 'Attendee not found');
 
-  if (previousStatus === 'waitlisted' && rows[0].status === 'confirmed') {
-    const { rows: eventRows } = await query('select id, title from events where id = $1', [rows[0].event_id]);
-    if (eventRows[0]) {
-      await deliverTicketEmail({ event: eventRows[0], registration: rows[0] });
-    }
+  let emailDelivery = null;
+  if (promoted) {
+    emailDelivery = await deliverWaitlistPromotion(promoted);
+  } else if (previousStatus === 'waitlisted' && attendee.status === 'confirmed' && event) {
+    const delivered = await deliverTicketEmail({ event, registration: attendee });
+    emailDelivery = delivered.emailDelivery;
   }
 
   await broadcastAnalytics();
-  res.json({ attendee: rows[0] });
+  res.json({
+    attendee,
+    promoted: Boolean(promoted),
+    promotedAttendee: promoted?.attendee_name ?? null,
+    emailDelivery,
+  });
 });
 
 router.delete('/attendees/:registrationId', requireUser('admin'), async (req, res) => {

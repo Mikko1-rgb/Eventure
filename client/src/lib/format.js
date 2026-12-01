@@ -105,3 +105,47 @@ export const statusLabel = {
   pending: 'Pending',
   waitlisted: 'Waitlisted',
 };
+
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export function downloadCsv(filename, header, rows) {
+  const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportAttendeesCsv(filename, attendees, { includeEvent = false } = {}) {
+  const header = [
+    'Name',
+    'Email',
+    'Company',
+    ...(includeEvent ? ['Event'] : []),
+    'Ticket type',
+    'Status',
+    'Ticket code',
+    'Checked in',
+    'Checked out',
+    'Registered at',
+  ];
+  const rows = attendees.map((person) => [
+    person.attendee_name,
+    person.attendee_email,
+    person.company ?? '',
+    ...(includeEvent ? [person.event_title ?? ''] : []),
+    person.ticket_type,
+    person.status,
+    person.ticket_code,
+    person.checked_in_at ? new Date(person.checked_in_at).toISOString() : '',
+    person.checked_out_at ? new Date(person.checked_out_at).toISOString() : '',
+    person.created_at ? new Date(person.created_at).toISOString() : '',
+  ]);
+  downloadCsv(filename, header, rows);
+}

@@ -1,7 +1,24 @@
 import { query, withTransaction } from './db.js';
-import { httpError, ticketCode } from './lib.js';
+import { httpError, ticketCode, TICKET_TYPES } from './lib.js';
 import { notify, notifyOrganizers, broadcastAnalytics } from './notify.js';
 import { deliverTicketEmail } from './mail.js';
+
+const REGISTRATION_STATUSES = ['pending', 'confirmed', 'waitlisted', 'cancelled'];
+
+async function promoteNextWaitlisted(client, eventId, excludeId = null) {
+  const { rows } = await client.query(
+    `update registrations set status = 'confirmed'
+      where id = (
+        select id from registrations
+         where event_id = $1
+           and status = 'waitlisted'
+           and ($2::uuid is null or id <> $2)
+         order by created_at asc limit 1
+      ) returning *`,
+    [eventId, excludeId],
+  );
+  return rows[0] ?? null;
+}
 
 // Capacity is enforced inside a transaction so two people clicking "register"
 // at the same moment cannot both take the last seat.
@@ -16,6 +33,9 @@ export async function createRegistration({
   silent = false,
 }) {
   const attendeeEmail = String(email).trim().toLowerCase();
+  if (status !== null && !['pending', 'confirmed', 'waitlisted'].includes(status)) {
+    throw httpError(400, 'Unknown registration status');
+  }
 
   const result = await withTransaction(async (client) => {
     const { rows: eventRows } = await client.query(
@@ -26,11 +46,14 @@ export async function createRegistration({
     if (!event) throw httpError(404, 'Event not found');
     if (event.status === 'cancelled') throw httpError(400, 'This event was cancelled');
 
-    const { rows: existing } = await client.query(
-      'select id from registrations where event_id = $1 and attendee_email = $2',
+    const { rows: existingRows } = await client.query(
+      'select * from registrations where event_id = $1 and attendee_email = $2 for update',
       [eventId, attendeeEmail],
     );
-    if (existing.length > 0) throw httpError(409, 'That email is already registered for this event');
+    const existing = existingRows[0] ?? null;
+    if (existing && existing.status !== 'cancelled') {
+      throw httpError(409, 'That email is already registered for this event');
+    }
 
     const { rows: counts } = await client.query(
       `select count(*)::int as taken from registrations
@@ -38,25 +61,53 @@ export async function createRegistration({
       [eventId],
     );
     const full = counts[0].taken >= event.capacity;
-    const resolvedStatus = status ?? (full ? 'waitlisted' : 'confirmed');
+    const requestedStatus = status ?? (full ? 'waitlisted' : 'confirmed');
+    const resolvedStatus =
+      full && (requestedStatus === 'confirmed' || requestedStatus === 'pending') ? 'waitlisted' : requestedStatus;
 
     let inserted = null;
     for (let attempt = 0; attempt < 4 && !inserted; attempt += 1) {
       try {
-        const { rows } = await client.query(
-          `insert into registrations
-             (event_id, user_id, attendee_name, attendee_email, company, ticket_type, status, ticket_code)
-           values ($1, $2, $3, $4, $5, $6, $7, $8)
-           returning *`,
-          [eventId, userId, String(name).trim(), attendeeEmail, company, ticketType, resolvedStatus, ticketCode()],
-        );
+        const { rows } = existing
+          ? await client.query(
+              `update registrations set
+                 user_id = coalesce($2, user_id),
+                 attendee_name = $3,
+                 attendee_email = $4,
+                 company = $5,
+                 ticket_type = $6,
+                 status = $7,
+                 ticket_code = $8,
+                 checked_in_at = null,
+                 checked_out_at = null,
+                 created_at = now()
+               where id = $1
+               returning *`,
+              [
+                existing.id,
+                userId,
+                String(name).trim(),
+                attendeeEmail,
+                company,
+                ticketType,
+                resolvedStatus,
+                ticketCode(),
+              ],
+            )
+          : await client.query(
+              `insert into registrations
+                 (event_id, user_id, attendee_name, attendee_email, company, ticket_type, status, ticket_code)
+               values ($1, $2, $3, $4, $5, $6, $7, $8)
+               returning *`,
+              [eventId, userId, String(name).trim(), attendeeEmail, company, ticketType, resolvedStatus, ticketCode()],
+            );
         inserted = rows[0];
       } catch (err) {
         if (err.code !== '23505') throw err;
       }
     }
     if (!inserted) throw httpError(500, 'Could not allocate a ticket code, try again');
-    return { registration: inserted, event };
+    return { registration: inserted, event, reactivated: Boolean(existing) };
   });
 
   if (!silent) {
@@ -77,7 +128,7 @@ export async function createRegistration({
     }
     await notifyOrganizers({
       eventId,
-      title: `New registration: ${result.registration.attendee_name}`,
+      title: `${result.reactivated ? 'Registration reactivated' : 'New registration'}: ${result.registration.attendee_name}`,
       body: `${result.event.title} · ${result.registration.ticket_type} · ${result.registration.status}`,
       kind: 'info',
     });
@@ -107,24 +158,85 @@ async function releaseRegistration(registrationId, remove) {
     }
 
     const freedSeat = registration.status === 'confirmed' || registration.status === 'pending';
-    const { rows: promoted } = freedSeat
-      ? await client.query(
-          `update registrations set status = 'confirmed'
-            where id = (
-              select id from registrations
-               where event_id = $1 and status = 'waitlisted'
-               order by created_at asc limit 1
-            ) returning *`,
-          [registration.event_id],
-        )
-      : { rows: [] };
+    const promoted = freedSeat ? await promoteNextWaitlisted(client, registration.event_id) : null;
 
     return {
       registration,
       cancelled: remove ? null : { ...registration, status: 'cancelled' },
       removed: remove ? registration : null,
-      promoted: promoted[0] ?? null,
+      promoted,
     };
+  });
+}
+
+export async function updateRegistration(registrationId, body = {}) {
+  let name = null;
+  if (body.attendee_name !== undefined) {
+    name = String(body.attendee_name ?? '').trim();
+    if (!name || name.length > 160) throw httpError(400, 'Enter a name up to 160 characters');
+  }
+
+  let email = null;
+  if (body.attendee_email !== undefined) {
+    email = String(body.attendee_email ?? '').trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw httpError(400, 'Enter a valid email address');
+    }
+  }
+
+  let ticketType = null;
+  if (body.ticket_type !== undefined) {
+    if (!TICKET_TYPES.includes(body.ticket_type)) throw httpError(400, 'Unknown ticket type');
+    ticketType = body.ticket_type;
+  }
+
+  let status = null;
+  if (body.status !== undefined) {
+    if (!REGISTRATION_STATUSES.includes(body.status)) throw httpError(400, 'Unknown registration status');
+    status = body.status;
+  }
+
+  const hasCompany = Object.hasOwn(body, 'company');
+  const company = hasCompany ? String(body.company ?? '').trim() || null : null;
+
+  return withTransaction(async (client) => {
+    const { rows: lookupRows } = await client.query('select event_id from registrations where id = $1', [registrationId]);
+    if (!lookupRows[0]) throw httpError(404, 'Attendee not found');
+
+    const { rows: eventRows } = await client.query('select id, title from events where id = $1 for update', [
+      lookupRows[0].event_id,
+    ]);
+    const event = eventRows[0];
+
+    const { rows: existingRows } = await client.query('select * from registrations where id = $1 for update', [
+      registrationId,
+    ]);
+    const previous = existingRows[0];
+    if (!previous) throw httpError(404, 'Attendee not found');
+
+    let updated;
+    try {
+      const { rows } = await client.query(
+        `update registrations set
+           attendee_name = coalesce($2, attendee_name),
+           attendee_email = coalesce($3, attendee_email),
+           company = case when $4::boolean then $5 else company end,
+           ticket_type = coalesce($6, ticket_type),
+           status = coalesce($7, status)
+         where id = $1 returning *`,
+        [registrationId, name, email, hasCompany, company, ticketType, status],
+      );
+      updated = rows[0];
+    } catch (err) {
+      if (err.code === '23505') throw httpError(409, 'That email is already registered for this event');
+      throw err;
+    }
+
+    const heldSeat = previous.status === 'confirmed' || previous.status === 'pending';
+    const releasedSeat = updated.status === 'waitlisted' || updated.status === 'cancelled';
+    const promoted = heldSeat && releasedSeat ? await promoteNextWaitlisted(client, previous.event_id, registrationId) : null;
+
+    return { attendee: updated, previousStatus: previous.status, event, promoted };
   });
 }
 

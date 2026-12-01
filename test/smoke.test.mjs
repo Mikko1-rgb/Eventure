@@ -277,6 +277,23 @@ try {
     });
     check('add agenda slot 201', session.status === 201, session.data);
 
+    const editedSession = await call(`/api/events/sessions/${session.data.session.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { room: 'Main Hall', speaker: 'Host' },
+    });
+    check('edit agenda slot 200', editedSession.status === 200 && editedSession.data.session?.room === 'Main Hall', editedSession.data);
+
+    check('patch event rejects end before start 400', (await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { endsAt: tomorrow(0) },
+    })).status === 400);
+
+    const clearedVenue = await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { venueId: null },
+    });
+    check('patch event can clear venueId to null', clearedVenue.status === 200 && clearedVenue.data.event?.venue_id === null, clearedVenue.data);
+
     const budget = await call(`/api/events/${eventId}/budget`, {
       method: 'POST', cookie: owner.cookie,
       body: { label: 'Catering', category: 'catering', plannedCents: 100000, actualCents: 100000, notes: 'Estimate' },
@@ -321,9 +338,29 @@ try {
     })).status === 200);
 
     console.log('\n[6] registration, capacity and the waitlist');
+    check('draft event is hidden from public invitation 404', (await call(`/api/public/events/${staffEvent.data.event.slug}`)).status === 404);
+    check('draft event rejects public RSVP 404', (await call(`/api/public/events/${staffEvent.data.event.slug}/register`, {
+      method: 'POST', body: { name: 'Too Early', email: 'early@example.test' },
+    })).status === 404);
+    await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'PATCH', cookie: staff.cookie, body: { status: 'published' },
+    });
+
     const invitation = await call(`/api/public/events/${event.data.event.slug}`);
     check('public invitation is available without an account', invitation.status === 200, invitation.data);
     check('public invitation omits internal event id', !('id' in (invitation.data.event ?? {})));
+    check('public invitation includes agenda sessions', invitation.data.sessions?.some((s) => s.title === 'Opening talk'), invitation.data.sessions);
+
+    const icsRes = await fetch(`${APP}/api/public/events/${event.data.event.slug}/calendar.ics`);
+    const icsText = await icsRes.text();
+    check(
+      'public calendar .ics download returns VEVENT',
+      icsRes.status === 200
+        && (icsRes.headers.get('content-type') ?? '').includes('text/calendar')
+        && icsText.includes('BEGIN:VEVENT')
+        && icsText.includes('SUMMARY:Smoke Test Conference'),
+      icsText.slice(0, 200),
+    );
     check('legacy attendee registration route requires an account', (await call('/api/registrations', {
       method: 'POST', body: { eventId },
     })).status === 401);
@@ -341,6 +378,33 @@ try {
     check('ticket QR is returned immediately', first.data.qrDataUrl?.startsWith('data:image/png;base64,'));
     check('ticket email is sent over SMTP', first.data.emailDelivery?.sent === true, first.data.emailDelivery);
     check('SMTP received the guest ticket', smtpMessages.some((message) => message.includes('guest@example.test') && message.includes(code)));
+
+    const lookupOk = await call(`/api/public/events/${event.data.event.slug}/ticket/lookup`, {
+      method: 'POST', body: { email: 'guest@example.test', ticketCode: code },
+    });
+    check('guest can look up ticket with email and code', lookupOk.status === 200 && lookupOk.data.qrDataUrl?.startsWith('data:image/png;base64,'), lookupOk.data);
+    check('guest ticket lookup rejects wrong code 404', (await call(`/api/public/events/${event.data.event.slug}/ticket/lookup`, {
+      method: 'POST', body: { email: 'guest@example.test', ticketCode: 'EVT-WRONGCOD' },
+    })).status === 404);
+
+    const smtpCountBeforeResend = smtpMessages.length;
+    const publicResend = await call(`/api/public/events/${event.data.event.slug}/ticket/resend`, {
+      method: 'POST', body: { email: 'guest@example.test' },
+    });
+    check('guest ticket resend delivers over SMTP', publicResend.status === 200 && publicResend.data.sent === true && smtpMessages.length > smtpCountBeforeResend, publicResend.data);
+
+    const orgResend = await call(`/api/registrations/${first.data.registration.id}/resend`, {
+      method: 'POST', cookie: staff.cookie,
+    });
+    check('organizer can resend ticket email', orgResend.status === 200 && orgResend.data.emailDelivery?.sent === true, orgResend.data);
+
+    const announceRes = await call(`/api/events/${eventId}/announce`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { title: 'Doors open early', body: 'Arrive at 08:30 for coffee.', kind: 'info' },
+    });
+    check('announcement emails confirmed guests over SMTP', announceRes.status === 200 && announceRes.data.sent === 1 && smtpMessages.some((m) => m.includes('Doors open early') && m.includes('guest@example.test')), announceRes.data);
+
     smtpRejectNext = true;
     const mailFailure = await call(`/api/public/events/${staffEvent.data.event.slug}/register`, {
       method: 'POST',
@@ -358,6 +422,70 @@ try {
       body: { attendee_name: 'Walk In', attendee_email: 'walkin@example.test' },
     });
     check('a full room sends the next person to the waitlist', walkIn.data.attendee?.status === 'waitlisted', walkIn.data);
+    check('organizer-added attendee receives a ticket email', walkIn.data.emailDelivery?.sent === true
+      && smtpMessages.some((message) => message.includes('walkin@example.test')
+        && message.includes(walkIn.data.attendee.ticket_code)), walkIn.data.emailDelivery);
+
+    const capacityEvent = await call('/api/events', {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Capacity Increase Test',
+        capacity: 1,
+        status: 'published',
+        startsAt: tomorrow(50),
+        endsAt: tomorrow(56),
+      },
+    });
+    const capacitySlug = capacityEvent.data.event.slug;
+    const originalRsvp = await call(`/api/public/events/${capacitySlug}/register`, {
+      method: 'POST', body: { name: 'Capacity Guest', email: 'capacity@example.test' },
+    });
+    const capacityWaitOne = await call(`/api/events/${capacityEvent.data.event.id}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Capacity Wait One', attendee_email: 'capacity-one@example.test', status: 'confirmed' },
+    });
+    const capacityWaitTwo = await call(`/api/events/${capacityEvent.data.event.id}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Capacity Wait Two', attendee_email: 'capacity-two@example.test', status: 'confirmed' },
+    });
+    check('organizer cannot force a confirmed attendee over capacity',
+      capacityWaitOne.data.attendee?.status === 'waitlisted'
+        && capacityWaitTwo.data.attendee?.status === 'waitlisted');
+    const increasedCapacity = await call(`/api/events/${capacityEvent.data.event.id}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { capacity: 3 },
+    });
+    check('increasing capacity promotes the FIFO waitlist and emails tickets',
+      increasedCapacity.status === 200
+        && increasedCapacity.data.promoted === 2
+        && increasedCapacity.data.promotedAttendees?.join(',') === 'Capacity Wait One,Capacity Wait Two'
+        && increasedCapacity.data.emailDeliveries?.every((delivery) => delivery.sent)
+        && smtpMessages.some((message) => message.includes('capacity-one@example.test')
+          && message.includes(capacityWaitOne.data.attendee.ticket_code))
+        && smtpMessages.some((message) => message.includes('capacity-two@example.test')
+          && message.includes(capacityWaitTwo.data.attendee.ticket_code)),
+      increasedCapacity.data);
+
+    await call(`/api/registrations/${originalRsvp.data.registration.id}/checkin`, {
+      method: 'POST', cookie: owner.cookie,
+    });
+    await call(`/api/registrations/${originalRsvp.data.registration.id}/cancel`, {
+      method: 'POST', cookie: owner.cookie,
+    });
+    const reactivatedRsvp = await call(`/api/public/events/${capacitySlug}/register`, {
+      method: 'POST', body: { name: 'Capacity Guest Again', email: 'capacity@example.test' },
+    });
+    const reactivatedRow = (await db.query(
+      'select id, ticket_code, status, checked_in_at, checked_out_at from registrations where id = $1',
+      [originalRsvp.data.registration.id],
+    )).rows[0];
+    check('cancelled guest can re-register with a fresh ticket and reset attendance',
+      reactivatedRsvp.status === 201
+        && reactivatedRsvp.data.registration?.id === originalRsvp.data.registration.id
+        && reactivatedRow.ticket_code !== originalRsvp.data.registration.ticket_code
+        && reactivatedRow.status === 'confirmed'
+        && reactivatedRow.checked_in_at === null
+        && reactivatedRow.checked_out_at === null,
+      reactivatedRsvp.data);
 
     console.log('\n[7] QR and attendance');
     const qr = await call(`/api/registrations/${first.data.registration.id}/qr`, { cookie: staff.cookie });
@@ -392,8 +520,17 @@ try {
       method: 'POST', cookie: owner.cookie, body: { code, eventId: staffEvent.data.event.id },
     })).status === 400);
 
-    const log = await db.query('select count(*)::int as n from attendance_logs');
+    const log = await db.query('select count(*)::int as n from attendance_logs where event_id = $1', [eventId]);
     check('every scan is logged', log.rows[0].n === 3, log.rows[0]);
+
+    const feed = await call(`/api/registrations/attendance?eventId=${eventId}&limit=5`, { cookie: staff.cookie });
+    check(
+      'attendance feed hydrates recent scans',
+      feed.status === 200
+        && feed.data.entries?.length === 3
+        && feed.data.entries[0]?.attendeeName === 'Guest Person',
+      feed.data,
+    );
 
     console.log('\n[8] cancellation promotes the waitlist');
     check('waitlisted attendee cannot be manually checked in', (await call(`/api/registrations/${walkIn.data.attendee.id}/checkin`, {
@@ -445,6 +582,39 @@ try {
     const notes = await db.query('select count(*)::int as n from notifications');
     check('the queue move created a notification', notes.rows[0].n > 0, notes.rows[0]);
 
+    const waitingFour = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Four', attendee_email: 'waiting-four@example.test' },
+    });
+    const guestCancel = await call(`/api/public/events/${event.data.event.slug}/ticket/cancel`, {
+      method: 'POST',
+      body: { email: 'waiting-three@example.test', ticketCode: waitingThree.data.attendee.ticket_code },
+    });
+    check('guest self-cancel succeeds and promotes waitlist', guestCancel.status === 200 && guestCancel.data.promoted === true, guestCancel.data);
+    check('self-cancel promotion emails next waitlisted guest', guestCancel.data.emailDelivery?.sent === true
+      && smtpMessages.some((message) => message.includes('waiting-four@example.test')
+        && message.includes(waitingFour.data.attendee.ticket_code)));
+
+    const waitingFive = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Five', attendee_email: 'waiting-five@example.test' },
+    });
+    const demoteConfirmed = await call(`/api/events/attendees/${waitingFour.data.attendee.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { status: 'waitlisted' },
+    });
+    check('moving confirmed attendee to waitlist promotes next guest', demoteConfirmed.status === 200
+      && demoteConfirmed.data.promoted === true
+      && demoteConfirmed.data.promotedAttendee === 'Waiting Five'
+      && smtpMessages.some((message) => message.includes('waiting-five@example.test')
+        && message.includes(waitingFive.data.attendee.ticket_code)), demoteConfirmed.data);
+
+    const paged = await call('/api/registrations/all?limit=2&offset=1', { cookie: owner.cookie });
+    check('registrations/all supports pagination and totals', paged.status === 200
+      && paged.data.registrations?.length === 2
+      && paged.data.total > 2
+      && paged.data.offset === 1, paged.data);
+
     console.log('\n[9] analytics and the assistant');
     const analytics = await call('/api/analytics', { cookie: owner.cookie });
     check('analytics 200', analytics.status === 200);
@@ -465,7 +635,7 @@ try {
     });
     check('assistant calculates cost per guest', perGuestChat.status === 200 && /\$[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
     const recs = await call('/api/assistant/recommendations', { cookie: staff.cookie });
-    check('recommendations endpoint responds for organizer accounts', Array.isArray(recs.data?.recommendations), recs.data);
+    check('recommendations endpoint responds with operational priorities', Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations', recs.data);
 
     console.log('\n[10] existing attendee access is disabled without deleting history');
     const linkedTicket = await call('/api/registrations', {

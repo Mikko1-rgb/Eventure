@@ -139,7 +139,7 @@ export default function NotificationsPage() {
 
       {items.length > 0 && (
         <p className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <BellOff className="size-3.5" /> Notifications are delivered in the app only. No email is sent.
+          <BellOff className="size-3.5" /> Workspace alerts live in the app. Guest tickets and event announcements are sent via SMTP when configured.
         </p>
       )}
     </div>

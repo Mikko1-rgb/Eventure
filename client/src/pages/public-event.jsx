@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CalendarDays, MapPin, Ticket } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Download, Mail, MapPin, Ticket } from 'lucide-react';
+import { toast } from 'sonner';
 
 import { ErrorNote, PageLoading } from '@/components/shared.jsx';
 import { Badge } from '@/components/ui/badge';
@@ -8,8 +9,34 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
-import { dateLong, dateTime, statusLabel, statusTone } from '@/lib/format';
+import { dateLong, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+
+const storageKey = (slug) => `eventure.ticket.${slug}`;
+
+function saveStoredTicket(slug, registration) {
+  try {
+    if (!registration) {
+      localStorage.removeItem(storageKey(slug));
+      return;
+    }
+    localStorage.setItem(
+      storageKey(slug),
+      JSON.stringify({ email: registration.attendee_email, ticketCode: registration.ticket_code }),
+    );
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+}
+
+function readStoredTicket(slug) {
+  try {
+    const raw = localStorage.getItem(storageKey(slug));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function PublicEventPage() {
   const { slug } = useParams();
@@ -18,20 +45,118 @@ export default function PublicEventPage() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
-  async function submit(event) {
-    event.preventDefault();
+  const [manageOpen, setManageOpen] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupPending, setLookupPending] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
+  const [resendPending, setResendPending] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  useEffect(() => {
+    setTicket(null);
+    setError('');
+    setManageOpen(false);
+    setLookupError('');
+    setResendMessage('');
+
+    const saved = readStoredTicket(slug);
+    if (!saved?.email || !saved?.ticketCode) return;
+
+    let cancelled = false;
+    api(`/api/public/events/${encodeURIComponent(slug)}/ticket/lookup`, {
+      method: 'POST',
+      body: { email: saved.email, ticketCode: saved.ticketCode },
+    })
+      .then((data) => {
+        if (!cancelled) setTicket(data);
+      })
+      .catch(() => {
+        if (!cancelled) saveStoredTicket(slug, null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  async function submit(submitEvent) {
+    submitEvent.preventDefault();
     setPending(true);
     setError('');
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(submitEvent.currentTarget);
     try {
-      setTicket(await api(`/api/public/events/${encodeURIComponent(slug)}/register`, {
+      const data = await api(`/api/public/events/${encodeURIComponent(slug)}/register`, {
         method: 'POST',
         body: { name: form.get('name'), email: form.get('email') },
-      }));
+      });
+      setTicket(data);
+      saveStoredTicket(slug, data.registration);
+      eventRequest.reload();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setPending(false);
+    }
+  }
+
+  async function lookupTicket(lookupEvent) {
+    lookupEvent.preventDefault();
+    setLookupPending(true);
+    setLookupError('');
+    const form = new FormData(lookupEvent.currentTarget);
+    try {
+      const data = await api(`/api/public/events/${encodeURIComponent(slug)}/ticket/lookup`, {
+        method: 'POST',
+        body: { email: form.get('email'), ticketCode: form.get('ticketCode') },
+      });
+      setTicket(data);
+      saveStoredTicket(slug, data.registration);
+      setManageOpen(false);
+    } catch (requestError) {
+      setLookupError(requestError.message);
+    } finally {
+      setLookupPending(false);
+    }
+  }
+
+  async function resendTicket(resendEvent) {
+    resendEvent.preventDefault();
+    setResendPending(true);
+    setResendMessage('');
+    const form = new FormData(resendEvent.currentTarget);
+    try {
+      const data = await api(`/api/public/events/${encodeURIComponent(slug)}/ticket/resend`, {
+        method: 'POST',
+        body: { email: form.get('email') },
+      });
+      setResendMessage(data.message);
+    } catch (requestError) {
+      setResendMessage(requestError.message);
+    } finally {
+      setResendPending(false);
+    }
+  }
+
+  async function cancelTicket() {
+    if (!ticket?.registration) return;
+    if (!window.confirm('Cancel your RSVP? If someone is on the waitlist, your spot goes to them.')) return;
+    setCancelling(true);
+    try {
+      await api(`/api/public/events/${encodeURIComponent(slug)}/ticket/cancel`, {
+        method: 'POST',
+        body: {
+          email: ticket.registration.attendee_email,
+          ticketCode: ticket.registration.ticket_code,
+        },
+      });
+      saveStoredTicket(slug, null);
+      setTicket(null);
+      toast.success('Your RSVP has been cancelled');
+      eventRequest.reload();
+    } catch (requestError) {
+      toast.error(requestError.message);
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -40,8 +165,10 @@ export default function PublicEventPage() {
   const event = eventRequest.data?.event;
   if (!event) return null;
 
+  const sessions = eventRequest.data?.sessions ?? [];
   const registration = ticket?.registration;
   const isWaitlisted = registration?.status === 'waitlisted';
+  const isFull = event.seats_remaining === 0;
 
   return (
     <main className="min-h-dvh bg-paper px-4 py-8 sm:py-12">
@@ -56,40 +183,105 @@ export default function PublicEventPage() {
             <h1 className="mt-4 font-display text-3xl font-semibold leading-tight">{event.title}</h1>
             {event.summary && <p className="mt-3 max-w-prose text-sm text-sidebar-foreground/70">{event.summary}</p>}
             <div className="mt-5 grid gap-2 text-sm text-sidebar-foreground/75">
-              <p className="flex items-center gap-2"><CalendarDays className="size-4" />{dateLong(event.starts_at)} · {dateTime(event.starts_at)}</p>
-              <p className="flex items-center gap-2"><MapPin className="size-4" />{[event.venue_name, event.venue_address, event.venue_city].filter(Boolean).join(', ') || 'Venue to be confirmed'}</p>
+              <p className="flex items-center gap-2"><CalendarDays className="size-4 shrink-0" />{range(event.starts_at, event.ends_at)}</p>
+              <p className="flex items-center gap-2"><MapPin className="size-4 shrink-0" />{[event.venue_name, event.venue_address, event.venue_city].filter(Boolean).join(', ') || 'Venue to be confirmed'}</p>
             </div>
           </header>
 
           <div className="grid gap-6 p-6 sm:p-8">
             {event.description && <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{event.description}</p>}
-            <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-              <span>{event.seats_remaining} seat{event.seats_remaining === 1 ? '' : 's'} remaining</span>
-              <span>Capacity {event.capacity}</span>
+            <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-muted-foreground">
+              <div className="flex flex-wrap gap-4">
+                <span>{event.seats_remaining} seat{event.seats_remaining === 1 ? '' : 's'} remaining</span>
+                <span>Capacity {event.capacity}</span>
+              </div>
+              <a
+                href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`}
+                download={`${event.slug}.ics`}
+                className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline"
+              >
+                <CalendarPlus className="size-3.5" /> Add to calendar
+              </a>
             </div>
+
+            {sessions.length > 0 && (
+              <section className="rounded-lg border bg-paper-sunk/25 p-4">
+                <h2 className="text-sm font-semibold">Schedule</h2>
+                <ul className="mt-3 divide-y">
+                  {sessions.map((session) => (
+                    <li key={session.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-xs first:pt-0 last:pb-0">
+                      <span className="font-mono text-muted-foreground">
+                        {dateLong(session.starts_at)} · {timeOnly(session.starts_at)}–{timeOnly(session.ends_at)}
+                      </span>
+                      <span className="font-medium text-foreground">{session.title}</span>
+                      {(session.room || session.speaker) && (
+                        <span className="w-full text-muted-foreground">
+                          {[session.room, session.speaker].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {registration ? (
               <section className="rounded-lg border bg-paper-sunk/40 p-5" aria-live="polite">
-                <Badge variant={statusTone[registration.status] ?? 'muted'}>{statusLabel[registration.status] ?? registration.status}</Badge>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Badge variant={statusTone[registration.status] ?? 'muted'}>{statusLabel[registration.status] ?? registration.status}</Badge>
+                  <span className="text-xs text-muted-foreground">{registration.attendee_name} · {registration.attendee_email}</span>
+                </div>
                 <h2 className="mt-3 text-lg font-semibold">{isWaitlisted ? 'You are on the waitlist' : 'Your RSVP is confirmed'}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {ticket.emailDelivery?.sent
-                    ? `We sent your ticket to ${registration.attendee_email}.`
-                    : ticket.emailDelivery?.message ?? 'Save your ticket below.'}
+                  {ticket.emailDelivery
+                    ? ticket.emailDelivery.sent
+                      ? `We sent your ticket to ${registration.attendee_email}.`
+                      : ticket.emailDelivery.message
+                    : 'Your ticket is shown below. Save your code for entry.'}
                 </p>
-                <div className="mt-5 flex flex-col items-center gap-3 rounded-md border bg-background p-4 sm:flex-row">
+                <div className="mt-5 flex flex-col items-center gap-4 rounded-md border bg-background p-4 sm:flex-row">
                   {ticket.qrDataUrl && <img src={ticket.qrDataUrl} alt={`Ticket QR code for ${event.title}`} width={160} height={160} />}
-                  <div className="text-center sm:text-left">
+                  <div className="flex-1 text-center sm:text-left">
                     <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground sm:justify-start"><Ticket className="size-4" /> Ticket code</p>
                     <p className="mt-1 font-mono text-lg font-semibold tracking-wider">{registration.ticket_code}</p>
-                    <p className="mt-2 text-xs text-muted-foreground">Save this screen or check your email for the ticket.</p>
+                    <p className="mt-2 text-xs text-muted-foreground">Save this screen or download your QR code for check-in.</p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
+                      {ticket.qrDataUrl && (
+                        <Button asChild size="sm" variant="outline">
+                          <a href={ticket.qrDataUrl} download={`ticket-${registration.ticket_code}.png`}>
+                            <Download /> Save QR
+                          </a>
+                        </Button>
+                      )}
+                      <Button asChild size="sm" variant="outline">
+                        <a href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`} download={`${event.slug}.ics`}>
+                          <CalendarPlus /> Add to calendar
+                        </a>
+                      </Button>
+                      {event.registration_open && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-destructive"
+                          disabled={cancelling}
+                          onClick={cancelTicket}
+                        >
+                          {cancelling ? 'Cancelling…' : 'Cancel RSVP'}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </section>
             ) : event.registration_open ? (
               <section className="rounded-lg border p-5">
-                <h2 className="text-lg font-semibold">RSVP</h2>
-                <p className="mt-1 text-sm text-muted-foreground">No account needed. Your ticket will be emailed to you.</p>
+                <h2 className="text-lg font-semibold">{isFull ? 'Join the waitlist' : 'RSVP'}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {isFull
+                    ? 'This event is currently full. Submit your name and email to join the waitlist — you move up automatically if a spot opens.'
+                    : 'No account needed. Your ticket will be shown immediately and emailed if mail is enabled.'}
+                </p>
                 <form className="mt-5 grid gap-4" onSubmit={submit}>
                   <div className="grid gap-1.5">
                     <Label htmlFor="guest-name">Name</Label>
@@ -101,7 +293,7 @@ export default function PublicEventPage() {
                   </div>
                   {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
                   <Button type="submit" disabled={pending}>
-                    {pending ? 'Saving your place…' : 'RSVP'}
+                    {pending ? 'Saving your place…' : isFull ? 'Join waitlist' : 'RSVP'}
                   </Button>
                 </form>
               </section>
@@ -109,6 +301,51 @@ export default function PublicEventPage() {
               <div className="rounded-lg border bg-paper-sunk/40 p-5">
                 <h2 className="font-semibold">RSVP is closed</h2>
                 <p className="mt-1 text-sm text-muted-foreground">This event is no longer accepting registrations.</p>
+              </div>
+            )}
+
+            {!registration && (
+              <div className="border-t pt-4">
+                <button
+                  type="button"
+                  onClick={() => setManageOpen((value) => !value)}
+                  className="text-xs font-medium text-cobalt hover:underline"
+                >
+                  {manageOpen ? 'Hide ticket lookup' : 'Already registered? Retrieve or cancel your ticket'}
+                </button>
+
+                {manageOpen && (
+                  <div className="mt-4 grid gap-5 rounded-lg border bg-paper-sunk/25 p-4 sm:grid-cols-2">
+                    <form className="grid gap-3" onSubmit={lookupTicket}>
+                      <h3 className="text-sm font-semibold">Open existing ticket</h3>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="lookup-email">Email</Label>
+                        <Input id="lookup-email" name="email" type="email" required />
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="lookup-code">Ticket code</Label>
+                        <Input id="lookup-code" name="ticketCode" placeholder="EVT-XXXXXXXX" className="font-mono uppercase" required />
+                      </div>
+                      {lookupError && <p className="text-xs text-destructive" role="alert">{lookupError}</p>}
+                      <Button type="submit" size="sm" variant="outline" disabled={lookupPending}>
+                        {lookupPending ? 'Looking up…' : 'View ticket'}
+                      </Button>
+                    </form>
+
+                    <form className="grid content-start gap-3" onSubmit={resendTicket}>
+                      <h3 className="text-sm font-semibold">Resend ticket email</h3>
+                      <p className="text-xs text-muted-foreground">Forgot your code? Enter the email you used to RSVP.</p>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="resend-email">Email</Label>
+                        <Input id="resend-email" name="email" type="email" required />
+                      </div>
+                      {resendMessage && <p className="text-xs text-muted-foreground" role="status">{resendMessage}</p>}
+                      <Button type="submit" size="sm" variant="outline" disabled={resendPending}>
+                        <Mail /> {resendPending ? 'Sending…' : 'Email my ticket'}
+                      </Button>
+                    </form>
+                  </div>
+                )}
               </div>
             )}
           </div>

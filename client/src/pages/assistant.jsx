@@ -9,7 +9,6 @@ import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { dateShort, timeOnly } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
-import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 const STARTERS = [
@@ -20,16 +19,11 @@ const STARTERS = [
 ];
 
 export default function AssistantPage() {
-  const { user } = useAuth();
-  const isAdmin = isOrganizer(user);
-
   const recommendations = useApi('/api/assistant/recommendations');
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      text: isAdmin
-        ? 'Ask me about the schedule, registrations, check-ins, budget or venues. I answer from your live data.'
-        : 'Ask me what is coming up, or open the recommendations beside this to find your next event.',
+      text: 'Ask me about the schedule, registrations, check-ins, budget or venues. I answer from your live data.',
     },
   ]);
   const [input, setInput] = useState('');
@@ -65,7 +59,7 @@ export default function AssistantPage() {
     <div className="reveal">
       <PageHeader
         title="Assistant"
-        description="A desk assistant that reads your live workspace — plus events picked from what you have already attended."
+        description="An operations assistant that reads your live workspace — plus events that need attention right now."
         meta={
           <>
             <span className="flex items-center gap-1.5">
@@ -160,12 +154,8 @@ export default function AssistantPage() {
 
         <section>
           <div className="mb-3 flex items-end justify-between">
-            <h2 className="text-lg">Picked for you</h2>
-            {recommendations.data?.hasHistory ? (
-              <span className="text-xs text-muted-foreground">from your history</span>
-            ) : (
-              <span className="text-xs text-muted-foreground">new here — these are open now</span>
-            )}
+            <h2 className="text-lg">Needs attention</h2>
+            <span className="text-xs text-muted-foreground">live operational priorities</span>
           </div>
 
           <ErrorNote error={recommendations.error} />
@@ -174,8 +164,8 @@ export default function AssistantPage() {
             <PageLoading rows={2} />
           ) : (recommendations.data?.recommendations ?? []).length === 0 ? (
             <Empty
-              title="Nothing to suggest"
-              body="Once events are published, the ones that fit your history show up here."
+              title="All clear"
+              body="Upcoming drafts, near-full rooms, and over-budget events will surface here."
             />
           ) : (
             <ul className="grid gap-3">
@@ -188,13 +178,15 @@ export default function AssistantPage() {
                           {event.title}
                         </Link>
                       </h3>
-                      <Badge variant="primary">{score}</Badge>
+                      <Badge variant={event.status === 'live' ? 'rose' : 'primary'}>
+                        {event.status === 'live' ? 'live' : `priority ${score}`}
+                      </Badge>
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {dateShort(event.starts_at)} · {timeOnly(event.starts_at)} ·{' '}
                       {event.venue_name ?? 'venue TBD'}
                     </p>
-                    <p className="mt-1.5 text-xs text-muted-foreground">Why: {reason}.</p>
+                    <p className="mt-1.5 text-xs text-muted-foreground">{reason}</p>
                     <div className="mt-3 flex items-center justify-between">
                       <span className="num text-xs text-muted-foreground">
                         {event.registered}/{event.capacity} seats

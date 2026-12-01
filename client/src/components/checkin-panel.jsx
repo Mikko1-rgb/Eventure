@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { relative } from '@/lib/format';
-import { useAnalyticsStream } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
 const SCAN_INTERVAL_MS = 120;
@@ -44,6 +44,16 @@ export default function CheckinPanel({ eventId = null }) {
   const [kioskMode, setKioskMode] = useState(true);
   const [muted, setMuted] = useState(false);
   const [recent, setRecent] = useState([]);
+
+  const initialFeed = useApi(
+    eventId ? `/api/registrations/attendance?eventId=${encodeURIComponent(eventId)}&limit=8` : '/api/registrations/attendance?limit=8',
+  );
+
+  useEffect(() => {
+    const entries = initialFeed.data?.entries;
+    if (!entries?.length) return;
+    setRecent((current) => (current.length > 0 ? current : entries.slice(0, 8)));
+  }, [initialFeed.data]);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -351,12 +361,13 @@ export default function CheckinPanel({ eventId = null }) {
             </li>
           )}
           {recent.map((entry, index) => (
-            <li key={`${entry.at}-${index}`} className="flex items-center gap-3 px-4 py-2.5">
+            <li key={entry.id ?? `${entry.at}-${index}`} className="flex items-center gap-3 px-4 py-2.5">
               <ScanLine className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{entry.attendeeName}</span>
-                <span className="block text-xs text-muted-foreground capitalize">
+                <span className="block truncate text-xs text-muted-foreground capitalize">
                   {entry.action.replace('_', ' ')} · {entry.method}
+                  {!eventId && entry.eventTitle ? ` · ${entry.eventTitle}` : ''}
                 </span>
               </span>
               <span className="text-xs text-muted-foreground">{relative(entry.at)}</span>

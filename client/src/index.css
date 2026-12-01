@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Gather — an operations desk for people who run events.
+/* Eventure — an operations desk for people who run events.
    Three token layers: raw stock values, then semantic aliases, then the
    shadcn/ui variables every component already reads. Re-theme here, never in
    the components. */

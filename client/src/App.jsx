@@ -21,7 +21,7 @@ function Boot() {
   return (
     <div className="grid min-h-dvh place-items-center px-6">
       <div className="w-full max-w-md">
-        <span className="font-display text-lg font-semibold">Gather</span>
+        <span className="font-display text-lg font-semibold">Eventure</span>
         <div className="mt-4">
           <PageLoading rows={2} />
         </div>

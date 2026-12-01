@@ -57,7 +57,7 @@ export function Wordmark({ compact = false }) {
       {!compact && (
         <span className="leading-none">
           <span className="font-display block text-[1.05rem] font-semibold tracking-tight text-sidebar-foreground">
-            Gather
+            Eventure
           </span>
           <span className="mt-1 block text-[0.65rem] tracking-[0.12em] text-sidebar-foreground/55">
             EVENT OPERATIONS
@@ -220,7 +220,7 @@ export default function AppShell() {
 
       <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur lg:px-8">
         <Link to="/app" className="font-display text-base font-semibold lg:hidden">
-          Gather
+          Eventure
         </Link>
         <Badge variant="outline" className="hidden sm:inline-flex">
           {isAdmin ? 'Organizer' : 'Attendee'}

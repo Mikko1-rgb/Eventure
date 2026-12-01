@@ -5,7 +5,54 @@ import { httpError } from '../lib.js';
 
 const router = Router();
 
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.1-flash-lite,gemini-3.8-flash')
+  .split(',')
+  .map((model) => model.trim())
+  .filter(Boolean);
+const MODELS = [...new Set([PRIMARY_MODEL, ...FALLBACK_MODELS])];
+
+// Retry once on transient 5xx spikes; move straight to the next fallback model on 404/429.
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+const FALLBACK_STATUSES = new Set([404, ...RETRYABLE_STATUSES]);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function requestGeminiModel(model, apiKey, payload, signal) {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify(payload),
+        signal,
+      },
+    );
+
+    if (response.ok) {
+      const data = await response.json();
+      const reply = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((part) => part.text ?? '')
+        .join('')
+        .trim();
+      return { ok: true, reply };
+    }
+
+    const detail = await response.text();
+    console.error(`Gemini error (${model})`, response.status, detail.slice(0, 300));
+
+    if (attempt < maxAttempts && response.status >= 500 && RETRYABLE_STATUSES.has(response.status)) {
+      await sleep(400 + Math.floor(Math.random() * 300));
+      continue;
+    }
+
+    return { ok: false, status: response.status };
+  }
+
+  return { ok: false, status: 503 };
+}
 
 const money = (cents) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(
@@ -55,7 +102,7 @@ function contextText(context) {
   return lines.join('\n');
 }
 
-const SYSTEM_PROMPT = `You are the operations assistant inside "Gather", an event management system.
+const SYSTEM_PROMPT = `You are the operations assistant inside "Eventure", an event management system.
 Answer from the supplied live data only. Be concise: two or three sentences, or a short list.
 Use plain, direct language. Never invent events, numbers, people or venues.
 If the data does not answer the question, say what the operator can check instead.
@@ -167,41 +214,37 @@ router.post('/chat', requireUser(), async (req, res) => {
     { role: 'user', parts: [{ text: message }] },
   ];
 
+  const payload = {
+    systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nLIVE DATA\n${contextText(context)}` }] },
+    contents,
+    generationConfig: { temperature: 0.4, maxOutputTokens: 600 },
+  };
+
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nLIVE DATA\n${contextText(context)}` }] },
-          contents,
-          generationConfig: { temperature: 0.4, maxOutputTokens: 600 },
-        }),
-        signal: AbortSignal.timeout(20000),
-      },
-    );
+    const signal = AbortSignal.timeout(20000);
+    let sawEmpty = false;
 
-    if (!response.ok) {
-      const detail = await response.text();
-      console.error('Gemini error', response.status, detail.slice(0, 300));
-      return res.json({
-        reply: localAnswer(message, context),
-        source: 'local',
-        notice: 'Gemini did not answer, so this came from the built-in assistant.',
-      });
+    for (const model of MODELS) {
+      const result = await requestGeminiModel(model, apiKey, payload, signal);
+      if (result.ok) {
+        if (result.reply) {
+          return res.json({ reply: result.reply, source: 'gemini', model });
+        }
+        sawEmpty = true;
+        continue;
+      }
+      if (!FALLBACK_STATUSES.has(result.status)) {
+        break;
+      }
     }
 
-    const data = await response.json();
-    const reply = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((part) => part.text ?? '')
-      .join('')
-      .trim();
-
-    if (!reply) {
-      return res.json({ reply: localAnswer(message, context), source: 'local', notice: 'Gemini returned an empty answer.' });
-    }
-    return res.json({ reply, source: 'gemini' });
+    return res.json({
+      reply: localAnswer(message, context),
+      source: 'local',
+      notice: sawEmpty
+        ? 'Gemini returned an empty answer.'
+        : 'Gemini did not answer, so this came from the built-in assistant.',
+    });
   } catch (err) {
     console.error('Gemini request failed:', err.message);
     return res.json({

@@ -101,7 +101,7 @@ export default function SignInPage() {
             <span className="absolute inset-x-1.5 top-[15px] border-t border-dashed border-rail/70" />
             <span className="absolute inset-y-1.5 left-1/2 border-l border-dashed border-rail/70" />
           </span>
-          <span className="font-display text-lg font-semibold text-sidebar-foreground">Gather</span>
+          <span className="font-display text-lg font-semibold text-sidebar-foreground">Eventure</span>
         </div>
 
         <div className="max-w-[30rem]">
@@ -109,7 +109,7 @@ export default function SignInPage() {
             The room only works if the desk does.
           </h1>
           <p className="mt-4 max-w-[42ch] text-[0.95rem] leading-relaxed text-sidebar-foreground/60">
-            Gather keeps the schedule, the guest list, the door and the budget in one place — and the numbers move
+            Eventure keeps the schedule, the guest list, the door and the budget in one place — and the numbers move
             while people walk in.
           </p>
 
@@ -136,7 +136,7 @@ export default function SignInPage() {
       <section className="flex items-center justify-center px-4 py-12 sm:px-8">
         <div className="w-full max-w-[26rem]">
           <div className="mb-7 lg:hidden">
-            <span className="font-display text-xl font-semibold">Gather</span>
+            <span className="font-display text-xl font-semibold">Eventure</span>
             <span className="mt-1 block text-xs tracking-[0.12em] text-muted-foreground">EVENT OPERATIONS</span>
           </div>
 

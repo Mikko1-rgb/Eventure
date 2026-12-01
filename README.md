@@ -1,4 +1,4 @@
-# Gather — event operations
+# Eventure — event operations
 
 A full event management system: accounts, events and agendas, participant registration with a
 waitlist, venues, QR check-in, budgets, in-app notifications, an analytics dashboard that updates
@@ -18,7 +18,9 @@ npm run build
 npm start           # http://127.0.0.1:3000
 ```
 
-`npm run dev` instead runs Express on 3000 and Vite on 5173 with hot reload.
+`npm run dev` instead runs Express on `PORT` (3000 by default) and Vite on 5173
+with hot reload. The API port must be different from the Postgres port; Vite
+forwards API requests to the configured `PORT`.
 
 The first account to register owns the workspace and is given the `admin` role, so a fresh install
 has an organizer without touching the database. Every later account is a regular attendee; an
@@ -61,7 +63,7 @@ whole `.pgdata/` directory if you want a clean database.
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | any Postgres 14+, or the PGlite URL from `npm run db` |
-| `PORT` | defaults to 3000 |
+| `PORT` | API port; defaults to 3000 and must not conflict with Postgres |
 | `COOKIE_SECURE` | set to `true` only when serving over HTTPS |
 | `GEMINI_API_KEY` | optional. Enables the model-backed assistant. Read on the server only |
 | `GEMINI_MODEL` | defaults to `gemini-2.0-flash` |

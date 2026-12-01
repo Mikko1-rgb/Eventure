@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { query } from '../db.js';
-import { requireUser } from '../auth.js';
-import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES } from '../lib.js';
+import { isOrganizerRole, requireUser } from '../auth.js';
+import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES, BUDGET_CATEGORIES } from '../lib.js';
 import { broadcastAnalytics, notify } from '../notify.js';
-import { createRegistration, attendanceFor } from '../registrations.js';
+import { deliverTicketEmail } from '../mail.js';
+import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistPromotion } from '../registrations.js';
 
 const router = Router();
 
@@ -22,7 +23,7 @@ router.get('/', requireUser(), async (req, res) => {
   const params = [];
   const where = [];
 
-  if (req.user.role !== 'admin') where.push("e.status in ('published', 'live', 'completed')");
+  if (!isOrganizerRole(req.user.role)) where.push("e.status in ('published', 'live', 'completed')");
   if (req.query.status) {
     if (!EVENT_STATUSES.includes(req.query.status)) throw httpError(400, 'Unknown status');
     params.push(req.query.status);
@@ -62,7 +63,7 @@ router.get('/:id', requireUser(), async (req, res) => {
   );
   const event = rows[0];
   if (!event) throw httpError(404, 'Event not found');
-  if (event.status === 'draft' && req.user.role !== 'admin') throw httpError(404, 'Event not found');
+  if (event.status === 'draft' && !isOrganizerRole(req.user.role)) throw httpError(404, 'Event not found');
 
   const [sessions, budget, mine, attendance] = await Promise.all([
     query('select * from event_sessions where event_id = $1 order by starts_at', [event.id]),
@@ -243,21 +244,32 @@ router.delete('/sessions/:sessionId', requireUser('admin'), async (req, res) => 
 
 // --- budget ----------------------------------------------------------------
 
+function parseBudgetCategory(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (!BUDGET_CATEGORIES.includes(value)) throw httpError(400, 'Unknown budget category');
+  return value;
+}
+
+function parseBudgetCents(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  const cents = toInt(value, -1);
+  if (cents < 0) throw httpError(400, `${label} must be zero or more`);
+  return cents;
+}
+
 router.post('/:id/budget', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
-  requireFields(body, ['label']);
+  const label = String(body.label ?? '').trim();
+  if (!label) throw httpError(400, 'Missing required field: label');
+  const category = parseBudgetCategory(body.category) ?? 'other';
+  const plannedCents = parseBudgetCents(body.plannedCents, 'Planned amount') ?? 0;
+  const actualCents = parseBudgetCents(body.actualCents, 'Actual amount') ?? 0;
+  const notes = String(body.notes ?? '').trim() || null;
+
   const { rows } = await query(
     `insert into budget_items (event_id, label, category, planned_cents, actual_cents, paid, notes)
      values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [
-      req.params.id,
-      String(body.label).trim(),
-      body.category ?? 'operations',
-      toInt(body.plannedCents, 0),
-      toInt(body.actualCents, 0),
-      Boolean(body.paid),
-      body.notes ?? null,
-    ],
+    [req.params.id, label, category, plannedCents, actualCents, Boolean(body.paid), notes],
   );
   await broadcastAnalytics();
   res.status(201).json({ item: rows[0] });
@@ -265,6 +277,17 @@ router.post('/:id/budget', requireUser('admin'), async (req, res) => {
 
 router.patch('/budget/:itemId', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
+  let label = null;
+  if (body.label !== undefined) {
+    label = String(body.label ?? '').trim();
+    if (!label) throw httpError(400, 'Label cannot be empty');
+  }
+  const category = parseBudgetCategory(body.category);
+  const plannedCents = parseBudgetCents(body.plannedCents, 'Planned amount');
+  const actualCents = parseBudgetCents(body.actualCents, 'Actual amount');
+  const hasNotes = Object.hasOwn(body, 'notes');
+  const notes = hasNotes ? String(body.notes ?? '').trim() || null : null;
+
   const { rows } = await query(
     `update budget_items set
        label = coalesce($2, label),
@@ -272,16 +295,17 @@ router.patch('/budget/:itemId', requireUser('admin'), async (req, res) => {
        planned_cents = coalesce($4, planned_cents),
        actual_cents = coalesce($5, actual_cents),
        paid = coalesce($6, paid),
-       notes = coalesce($7, notes)
+       notes = case when $7::boolean then $8 else notes end
      where id = $1 returning *`,
     [
       req.params.itemId,
-      body.label ?? null,
-      body.category ?? null,
-      body.plannedCents === undefined ? null : toInt(body.plannedCents, 0),
-      body.actualCents === undefined ? null : toInt(body.actualCents, 0),
+      label,
+      category,
+      plannedCents,
+      actualCents,
       typeof body.paid === 'boolean' ? body.paid : null,
-      body.notes ?? null,
+      hasNotes,
+      notes,
     ],
   );
   if (!rows[0]) throw httpError(404, 'Budget line not found');
@@ -335,6 +359,11 @@ router.post('/:id/attendees', requireUser('admin'), async (req, res) => {
 
 router.patch('/attendees/:registrationId', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
+  const { rows: existingRows } = await query('select status from registrations where id = $1', [
+    req.params.registrationId,
+  ]);
+  const previousStatus = existingRows[0]?.status ?? null;
+
   const { rows } = await query(
     `update registrations set
        attendee_name = coalesce($2, attendee_name),
@@ -353,15 +382,28 @@ router.patch('/attendees/:registrationId', requireUser('admin'), async (req, res
     ],
   );
   if (!rows[0]) throw httpError(404, 'Attendee not found');
+
+  if (previousStatus === 'waitlisted' && rows[0].status === 'confirmed') {
+    const { rows: eventRows } = await query('select id, title from events where id = $1', [rows[0].event_id]);
+    if (eventRows[0]) {
+      await deliverTicketEmail({ event: eventRows[0], registration: rows[0] });
+    }
+  }
+
   await broadcastAnalytics();
   res.json({ attendee: rows[0] });
 });
 
 router.delete('/attendees/:registrationId', requireUser('admin'), async (req, res) => {
-  const { rowCount } = await query('delete from registrations where id = $1', [req.params.registrationId]);
-  if (rowCount === 0) throw httpError(404, 'Attendee not found');
+  const { promoted } = await removeRegistration(req.params.registrationId);
+  const emailDelivery = await deliverWaitlistPromotion(promoted);
   await broadcastAnalytics();
-  res.json({ ok: true });
+  res.json({
+    ok: true,
+    promoted: Boolean(promoted),
+    promotedAttendee: promoted?.attendee_name ?? null,
+    emailDelivery,
+  });
 });
 
 export default router;

@@ -47,7 +47,7 @@ const NAMES = [
 
 const TICKET_TYPES = ['general', 'general', 'general', 'vip', 'student', 'press', 'staff'];
 
-async function ensureUser(email, fullName, role = 'user') {
+async function ensureUser(email, fullName, role = 'admin') {
   const { rows } = await query('select id, email, full_name, role from users where email = $1', [email]);
   if (rows[0]) return rows[0];
   const { rows: created } = await query(
@@ -71,8 +71,6 @@ async function main() {
   }
 
   const organizer = await ensureUser('organizer@gather.test', 'Rowan Ikande', 'admin');
-  const maya = await ensureUser('maya.okonkwo@example.com', 'Maya Okonkwo');
-  const theo = await ensureUser('theo.marchetti@example.com', 'Theo Marchetti');
 
   // --- venues --------------------------------------------------------------
   const venueSpecs = [
@@ -279,32 +277,18 @@ async function main() {
     { event: 4, count: 164, checkedIn: 151, waitlisted: 0 },
   ];
 
-  // One real account per demo ticket, so "My tickets" is not empty when you sign
-  // in as an attendee.
-  const ownerByEvent = new Map(
-    [
-      [0, maya],
-      [1, theo],
-      [2, maya],
-      [4, theo],
-    ].filter(([, user]) => Boolean(user)),
-  );
-
   let cursor = 0;
 
   for (const plan of plans) {
     const event = events[plan.event];
-    const owner = ownerByEvent.get(plan.event) ?? null;
 
     for (let i = 0; i < plan.count; i += 1) {
-      const linked = owner && i === 0;
       const [poolName, poolEmail, poolCompany] = NAMES[cursor % NAMES.length];
       cursor += 1;
 
-      const name = linked ? owner.full_name : poolName;
       // Plus-addressing keeps every seeded attendee distinct per event while the
       // name pool stays small enough to read.
-      const email = linked ? owner.email : poolEmail.replace('@', `+e${plan.event}${i}@`);
+      const email = poolEmail.replace('@', `+e${plan.event}${i}@`);
 
       const waitlisted = i >= plan.count - plan.waitlisted;
       const checkedIn = !waitlisted && i < plan.checkedIn;
@@ -317,8 +301,8 @@ async function main() {
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [
           event.id,
-          linked ? owner.id : null,
-          name,
+          null,
+          poolName,
           email,
           poolCompany,
           TICKET_TYPES[i % TICKET_TYPES.length],
@@ -352,16 +336,13 @@ async function main() {
      values
        ($1, $2, 'Warehouse Sessions is live', 'Doors opened at 19:00. 214 registered, 138 already through.', 'success', now() - interval '2 hours'),
        ($1, $3, 'Riso Intensive is nearly full', '24 of 24 seats confirmed and 5 people waiting. Consider a second date.', 'warning', now() - interval '5 hours'),
-       ($1, $4, 'Harbor Expo is still a draft', 'The venue hold expires in three weeks. Publish it or release the date.', 'info', now() - interval '1 day'),
-       ($5, $2, 'You are in', 'Your ticket for Warehouse Sessions Vol. 3 is confirmed. Code will be on your ticket page.', 'success', now() - interval '3 days'),
-       ($6, $7, 'Type Night 14 confirmed', 'You are registered for Type Night 14. Doors at 18:30.', 'success', now() - interval '4 days')`,
-    [organizer.id, events[2].id, events[3].id, events[5].id, maya.id, theo.id, events[1].id],
+       ($1, $4, 'Harbor Expo is still a draft', 'The venue hold expires in three weeks. Publish it or release the date.', 'info', now() - interval '1 day')`,
+    [organizer.id, events[2].id, events[3].id, events[5].id],
   );
 
   const counted = await query('select count(*)::int as count from registrations');
   console.log(`Seeded ${venues.length} venues, ${events.length} events and ${counted.rows[0].count} registrations.`);
   console.log('Sign in as organizer@gather.test / password123 (organizer)');
-  console.log('Or as maya.okonkwo@example.com / password123 (attendee)');
 }
 
 main()

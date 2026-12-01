@@ -35,8 +35,8 @@ export default function TicketDetailPage() {
     <div className="reveal">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
         <Button asChild variant="ghost" size="sm">
-          <Link to="/app/tickets">
-            <ArrowLeft /> My tickets
+          <Link to={`/app/events/${ticket.event_id}`}>
+            <ArrowLeft /> Event overview
           </Link>
         </Button>
         <div className="flex gap-2">

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Megaphone, Pencil, Plus, Ticket, Trash2, UserPlus } from 'lucide-react';
+import { Copy, Megaphone, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import AttendeeTable from '@/components/attendee-table.jsx';
@@ -25,9 +25,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
-import { dateLong, dateTime, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
+import { dateLong, dateTime, money, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
-import { useAuth } from '@/lib/session';
+import { isOrganizer, useAuth } from '@/lib/session';
 
 const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
 
@@ -292,11 +292,11 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
 export default function EventDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isOrganizerAccount = isOrganizer(user);
 
   const detail = useApi(`/api/events/${id}`);
   const venues = useApi('/api/venues');
-  const attendeeList = useApi(isAdmin ? `/api/events/${id}/attendees` : null);
+  const attendeeList = useApi(isOrganizerAccount ? `/api/events/${id}/attendees` : null);
 
   const [tab, setTab] = useState('overview');
   const [editing, setEditing] = useState(false);
@@ -304,7 +304,6 @@ export default function EventDetailPage() {
   const [addingAttendee, setAddingAttendee] = useState(false);
   const [announcing, setAnnouncing] = useState(false);
   const [search, setSearch] = useState('');
-  const [registering, setRegistering] = useState(false);
 
   const event = detail.data?.event;
   const sessions = detail.data?.sessions ?? [];
@@ -355,27 +354,21 @@ export default function EventDetailPage() {
     }
   }
 
-  async function register() {
-    setRegistering(true);
-    try {
-      const { registration } = await api('/api/registrations', { method: 'POST', body: { eventId: id } });
-      toast.success(
-        registration.status === 'waitlisted' ? 'You are on the waitlist' : 'You are registered — ticket ready',
-      );
-      detail.reload();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setRegistering(false);
-    }
-  }
-
   if (detail.loading && !detail.data) return <PageLoading rows={4} />;
   if (detail.error) return <ErrorNote error={detail.error} />;
   if (!event) return null;
 
   const fill = event.capacity > 0 ? Math.round((event.registered / event.capacity) * 100) : 0;
-  const myRegistration = detail.data.myRegistration;
+  const inviteUrl = `${window.location.origin}/invite/${encodeURIComponent(event.slug)}`;
+
+  async function copyInviteLink() {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast.success('Invitation link copied');
+    } catch {
+      toast.error('Could not copy the link. Select and copy it from the field.');
+    }
+  }
 
   return (
     <div className="reveal">
@@ -404,50 +397,57 @@ export default function EventDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin ? (
-            <>
-              <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-                <Pencil /> Edit
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
-                <Megaphone /> Message attendees
-              </Button>
-              {event.status === 'draft' && (
-                <Button size="sm" onClick={() => setStatus('published')}>
-                  Publish
-                </Button>
-              )}
-              {event.status === 'published' && (
-                <Button size="sm" onClick={() => setStatus('live')}>
-                  Start the event
-                </Button>
-              )}
-              {event.status === 'live' && (
-                <Button size="sm" onClick={() => setStatus('completed')}>
-                  Close the event
-                </Button>
-              )}
-            </>
-          ) : myRegistration ? (
-            <Button asChild size="sm">
-              <Link to={`/app/tickets/${myRegistration.id}`}>
-                <Ticket /> Open my ticket
-              </Link>
+          <>
+            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+              <Pencil /> Edit
             </Button>
-          ) : (
-            <Button size="sm" onClick={register} disabled={registering || event.status === 'completed'}>
-              {registering ? 'Registering…' : event.status === 'completed' ? 'Event finished' : 'Register'}
+            <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
+              <Megaphone /> Message attendees
             </Button>
-          )}
+            {event.status === 'draft' && (
+              <Button size="sm" onClick={() => setStatus('published')}>
+                Publish
+              </Button>
+            )}
+            {event.status === 'published' && (
+              <Button size="sm" onClick={() => setStatus('live')}>
+                Start the event
+              </Button>
+            )}
+            {event.status === 'live' && (
+              <Button size="sm" onClick={() => setStatus('completed')}>
+                Close the event
+              </Button>
+            )}
+          </>
         </div>
       </div>
+
+      <section className="mt-5 rounded-lg border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">Invitation link</h2>
+            <p className="mt-1 text-xs text-muted-foreground">Anyone with this link can view the event and RSVP without an account.</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={copyInviteLink}>
+            <Copy /> Copy link
+          </Button>
+        </div>
+        <Input className="mt-3" aria-label="Event invitation link" readOnly value={inviteUrl} onFocus={(event) => event.target.select()} />
+      </section>
 
       <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
         {[
           ['Registered', `${event.registered}/${event.capacity}`, `${fill}% full`],
           ['Checked in', event.checked_in, `${event.registered ? Math.round((event.checked_in / event.registered) * 100) : 0}% turnout`],
           ['Waitlist', event.waitlisted, event.waitlisted ? 'seats open on cancellation' : 'no queue'],
-          ['Budget', `$${Math.round(event.budget_actual / 100).toLocaleString()}`, `of $${Math.round(event.budget_planned / 100).toLocaleString()} planned`],
+          [
+            'Budget',
+            money(event.budget_actual),
+            event.registered > 0
+              ? `of ${money(event.budget_planned)} · ${money(Math.round(event.budget_actual / event.registered))}/guest`
+              : `of ${money(event.budget_planned)} planned`,
+          ],
         ].map(([label, value, note]) => (
           <div key={label} className="bg-card px-4 py-3">
             <div className="text-xs text-muted-foreground">{label}</div>
@@ -461,9 +461,9 @@ export default function EventDetailPage() {
         <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
-          {isAdmin && <TabsTrigger value="attendees">Attendees</TabsTrigger>}
+          {isOrganizerAccount && <TabsTrigger value="attendees">Attendees</TabsTrigger>}
           <TabsTrigger value="budget">Budget</TabsTrigger>
-          {isAdmin && <TabsTrigger value="door">Door</TabsTrigger>}
+          {isOrganizerAccount && <TabsTrigger value="door">Door</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="mt-5">
@@ -520,7 +520,7 @@ export default function EventDetailPage() {
           <div className="rounded-lg border bg-card">
             <header className="flex items-center justify-between border-b px-4 py-3">
               <h2 className="text-sm font-semibold">Agenda</h2>
-              {isAdmin && (
+              {isOrganizerAccount && (
                 <Button size="sm" variant="outline" onClick={() => setAddingSession(true)}>
                   <Plus /> Add slot
                 </Button>
@@ -533,7 +533,7 @@ export default function EventDetailPage() {
                   title="No agenda yet"
                   body="Lay out the day: doors, talks, breaks, the last set. Each slot gets a room and a time."
                   action={
-                    isAdmin ? (
+                    isOrganizerAccount ? (
                       <Button size="sm" onClick={() => setAddingSession(true)}>
                         Add the first slot
                       </Button>
@@ -556,7 +556,7 @@ export default function EventDetailPage() {
                             </span>
                             <span className="text-sm font-medium">{session.title}</span>
                             {session.room && <Badge variant="outline">{session.room}</Badge>}
-                            {isAdmin && (
+                            {isOrganizerAccount && (
                               <button
                                 type="button"
                                 onClick={() => removeSession(session.id)}
@@ -580,7 +580,7 @@ export default function EventDetailPage() {
           </div>
         </TabsContent>
 
-        {isAdmin && (
+        {isOrganizerAccount && (
           <TabsContent value="attendees" className="mt-5">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <Input
@@ -598,16 +598,29 @@ export default function EventDetailPage() {
               </Button>
             </div>
             <div className="overflow-hidden rounded-lg border bg-card">
-              <AttendeeTable attendees={filteredAttendees} onChanged={attendeeList.reload} />
+              <AttendeeTable
+                attendees={filteredAttendees}
+                onChanged={() => {
+                  attendeeList.reload();
+                  detail.reload();
+                }}
+              />
             </div>
           </TabsContent>
         )}
 
         <TabsContent value="budget" className="mt-5">
-          <BudgetTable eventId={id} items={budget} onChanged={detail.reload} readOnly={!isAdmin} />
+          <BudgetTable
+            eventId={id}
+            items={budget}
+            registered={event.registered}
+            checkedIn={event.checked_in}
+            onChanged={detail.reload}
+            readOnly={!isOrganizerAccount}
+          />
         </TabsContent>
 
-        {isAdmin && (
+        {isOrganizerAccount && (
           <TabsContent value="door" className="mt-5">
             <CheckinPanel eventId={id} />
           </TabsContent>

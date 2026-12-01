@@ -4,6 +4,10 @@ import { api } from './api';
 
 const AuthContext = createContext(null);
 
+export function isOrganizer(user) {
+  return user?.role === 'admin' || user?.role === 'staff';
+}
+
 export function AuthProvider({ children }) {
   // undefined while the session is being checked, null when signed out.
   const [user, setUser] = useState(undefined);

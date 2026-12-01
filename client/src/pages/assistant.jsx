@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { dateShort, timeOnly } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
-import { useAuth } from '@/lib/session';
+import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 const STARTERS = [
@@ -21,7 +21,7 @@ const STARTERS = [
 
 export default function AssistantPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = isOrganizer(user);
 
   const recommendations = useApi('/api/assistant/recommendations');
   const [messages, setMessages] = useState([

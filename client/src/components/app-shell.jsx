@@ -10,7 +10,6 @@ import {
   ScanLine,
   ShieldCheck,
   Sparkles,
-  Ticket,
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,7 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
 import { relative } from '@/lib/format';
-import { useAuth } from '@/lib/session';
+import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 const ADMIN_NAV = [
@@ -39,12 +38,6 @@ const ADMIN_NAV = [
   { to: '/app/reports', label: 'Reports', icon: ChartColumn },
   { to: '/app/assistant', label: 'Assistant', icon: Sparkles },
   { to: '/app/team', label: 'Team', icon: ShieldCheck },
-];
-
-const USER_NAV = [
-  { to: '/app/events', label: 'Discover', icon: CalendarDays },
-  { to: '/app/tickets', label: 'My tickets', icon: Ticket },
-  { to: '/app/assistant', label: 'Assistant', icon: Sparkles },
 ];
 
 export function Wordmark({ compact = false }) {
@@ -160,8 +153,8 @@ function initials(name) {
 export default function AppShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
-  const isAdmin = user?.role === 'admin';
-  const nav = isAdmin ? ADMIN_NAV : USER_NAV;
+  const isOrganizerAccount = isOrganizer(user);
+  const nav = user?.role === 'admin' ? ADMIN_NAV : ADMIN_NAV.filter((item) => item.to !== '/app/team');
 
   async function handleSignOut() {
     await signOut();
@@ -193,8 +186,8 @@ export default function AppShell() {
 
         <div className="mt-auto grid gap-3">
           <div className="flex items-center gap-2 rounded-md border border-sidebar-border px-2.5 py-2 text-[11px] text-sidebar-foreground/60">
-            <span className={cn('size-1.5 rounded-full', isAdmin ? 'pulse-dot' : 'bg-sidebar-foreground/30')} />
-            {isAdmin ? 'Live data connected' : 'Signed in'}
+            <span className={cn('size-1.5 rounded-full', isOrganizerAccount ? 'pulse-dot' : 'bg-sidebar-foreground/30')} />
+            {isOrganizerAccount ? 'Live data connected' : 'Signed in'}
           </div>
 
           <div className="flex items-center gap-2.5 border-t border-sidebar-border pt-3">
@@ -223,14 +216,9 @@ export default function AppShell() {
           Eventure
         </Link>
         <Badge variant="outline" className="hidden sm:inline-flex">
-          {isAdmin ? 'Organizer' : 'Attendee'}
+          {user?.role === 'admin' ? 'Organizer' : 'Staff'}
         </Badge>
         <div className="ml-auto flex items-center gap-1">
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <Link to="/app/tickets">
-              <Ticket className="size-4" /> Tickets
-            </Link>
-          </Button>
           <NotificationBell />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -251,11 +239,6 @@ export default function AppShell() {
               <DropdownMenuItem asChild>
                 <Link to="/app/notifications">
                   <Bell /> Notifications
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/app/tickets">
-                  <Ticket /> My tickets
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuSeparator />

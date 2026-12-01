@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CircleCheck, MoreHorizontal, Ticket, Trash2, Undo2 } from 'lucide-react';
+import { Ban, CircleCheck, MoreHorizontal, Ticket, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -23,8 +23,8 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
   async function act(registration, run, successMessage) {
     setBusy(registration.id);
     try {
-      await run();
-      toast.success(successMessage);
+      const result = await run();
+      toast.success(typeof successMessage === 'function' ? successMessage(result) : successMessage);
       onChanged?.();
     } catch (err) {
       toast.error(err.message);
@@ -55,109 +55,136 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
         </TableRow>
       </TableHeader>
       <TableBody>
-        {attendees.map((person) => (
-          <TableRow key={person.id} className={busy === person.id ? 'opacity-60' : undefined}>
-            <TableCell>
-              <div className="font-medium">{person.attendee_name}</div>
-              <div className="text-xs text-muted-foreground">{person.attendee_email}</div>
-            </TableCell>
-            {showEvent && (
+        {attendees.map((person) => {
+          const isCheckedIn = Boolean(person.checked_in_at && !person.checked_out_at);
+          const canCheckIn = person.status !== 'cancelled' && person.status !== 'waitlisted';
+          return (
+            <TableRow key={person.id} className={busy === person.id ? 'opacity-60' : undefined}>
               <TableCell>
-                <Link to={`/app/events/${person.event_id}`} className="text-sm hover:text-cobalt">
-                  {person.event_title}
-                </Link>
+                <div className="font-medium">{person.attendee_name}</div>
+                <div className="text-xs text-muted-foreground">{person.attendee_email}</div>
               </TableCell>
-            )}
-            <TableCell>
-              <Badge variant="outline" className="capitalize">
-                {person.ticket_type}
-              </Badge>
-            </TableCell>
-            <TableCell>
-              <Badge variant={statusTone[person.status] ?? 'muted'}>{statusLabel[person.status] ?? person.status}</Badge>
-            </TableCell>
-            <TableCell>
-              <span className="font-mono text-[11px] text-muted-foreground">{person.ticket_code}</span>
-            </TableCell>
-            <TableCell className="text-xs text-muted-foreground">
-              {person.checked_in_at ? (
-                <span className="text-press">{dateTime(person.checked_in_at)}</span>
-              ) : (
-                '—'
+              {showEvent && (
+                <TableCell>
+                  <Link to={`/app/events/${person.event_id}`} className="text-sm hover:text-cobalt">
+                    {person.event_title}
+                  </Link>
+                </TableCell>
               )}
-            </TableCell>
-            <TableCell>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-7" aria-label={`Actions for ${person.attendee_name}`}>
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuLabel>Attendee</DropdownMenuLabel>
-                  {person.checked_in_at ? (
+              <TableCell>
+                <Badge variant="outline" className="capitalize">
+                  {person.ticket_type}
+                </Badge>
+              </TableCell>
+              <TableCell>
+                <Badge variant={statusTone[person.status] ?? 'muted'}>{statusLabel[person.status] ?? person.status}</Badge>
+              </TableCell>
+              <TableCell>
+                <span className="font-mono text-[11px] text-muted-foreground">{person.ticket_code}</span>
+              </TableCell>
+              <TableCell className="text-xs text-muted-foreground">
+                {isCheckedIn ? (
+                  <span className="text-press">{dateTime(person.checked_in_at)}</span>
+                ) : person.checked_out_at ? (
+                  <span>Out · {dateTime(person.checked_out_at)}</span>
+                ) : (
+                  '—'
+                )}
+              </TableCell>
+              <TableCell>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="size-7" aria-label={`Actions for ${person.attendee_name}`}>
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    <DropdownMenuLabel>Attendee</DropdownMenuLabel>
+                    {isCheckedIn ? (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          act(
+                            person,
+                            () => api(`/api/registrations/${person.id}/checkout`, { method: 'POST' }),
+                            `${person.attendee_name} checked out`,
+                          )
+                        }
+                      >
+                        <Undo2 /> Check out
+                      </DropdownMenuItem>
+                    ) : canCheckIn ? (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          act(
+                            person,
+                            () => api(`/api/registrations/${person.id}/checkin`, { method: 'POST' }),
+                            `${person.attendee_name} checked in`,
+                          )
+                        }
+                      >
+                        <CircleCheck /> Check in
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem asChild>
+                      <Link to={`/app/tickets/${person.id}`}>
+                        <Ticket /> View ticket
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    {person.status !== 'cancelled' && (
+                      <>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            act(
+                              person,
+                              () =>
+                                api(`/api/events/attendees/${person.id}`, {
+                                  method: 'PATCH',
+                                  body: { status: person.status === 'waitlisted' ? 'confirmed' : 'waitlisted' },
+                                }),
+                              person.status === 'waitlisted' ? 'Moved to confirmed' : 'Moved to the waitlist',
+                            )
+                          }
+                        >
+                          {person.status === 'waitlisted' ? 'Confirm the seat' : 'Move to waitlist'}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            act(
+                              person,
+                              () => api(`/api/registrations/${person.id}/cancel`, { method: 'POST' }),
+                              (res) =>
+                                res?.promoted
+                                  ? `${person.attendee_name} cancelled · ${res.promotedAttendee} moved off waitlist`
+                                  : `${person.attendee_name} cancelled`,
+                            )
+                          }
+                        >
+                          <Ban /> {person.status === 'waitlisted' ? 'Cancel waitlist entry' : 'Cancel & promote waitlist'}
+                        </DropdownMenuItem>
+                      </>
+                    )}
                     <DropdownMenuItem
+                      variant="destructive"
                       onSelect={() =>
                         act(
                           person,
-                          () => api(`/api/registrations/${person.id}/checkout`, { method: 'POST' }),
-                          `${person.attendee_name} checked out`,
+                          () => api(`/api/events/attendees/${person.id}`, { method: 'DELETE' }),
+                          (res) =>
+                            res?.promoted
+                              ? `Registration removed · ${res.promotedAttendee} moved off waitlist`
+                              : 'Registration removed',
                         )
                       }
                     >
-                      <Undo2 /> Check out
+                      <Trash2 /> Remove
                     </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        act(
-                          person,
-                          () => api(`/api/registrations/${person.id}/checkin`, { method: 'POST' }),
-                          `${person.attendee_name} checked in`,
-                        )
-                      }
-                    >
-                      <CircleCheck /> Check in
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem asChild>
-                    <Link to={`/app/tickets/${person.id}`}>
-                      <Ticket /> View ticket
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      act(
-                        person,
-                        () =>
-                          api(`/api/events/attendees/${person.id}`, {
-                            method: 'PATCH',
-                            body: { status: person.status === 'waitlisted' ? 'confirmed' : 'waitlisted' },
-                          }),
-                        person.status === 'waitlisted' ? 'Moved to confirmed' : 'Moved to the waitlist',
-                      )
-                    }
-                  >
-                    {person.status === 'waitlisted' ? 'Confirm the seat' : 'Move to waitlist'}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() =>
-                      act(
-                        person,
-                        () => api(`/api/events/attendees/${person.id}`, { method: 'DELETE' }),
-                        'Registration removed',
-                      )
-                    }
-                  >
-                    <Trash2 /> Remove
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </TableCell>
-          </TableRow>
-        ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );

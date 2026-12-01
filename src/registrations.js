@@ -1,6 +1,7 @@
 import { query, withTransaction } from './db.js';
 import { httpError, ticketCode } from './lib.js';
-import { notify, notifyAdmins, broadcastAnalytics } from './notify.js';
+import { notify, notifyOrganizers, broadcastAnalytics } from './notify.js';
+import { deliverTicketEmail } from './mail.js';
 
 // Capacity is enforced inside a transaction so two people clicking "register"
 // at the same moment cannot both take the last seat.
@@ -74,7 +75,7 @@ export async function createRegistration({
         kind: result.registration.status === 'waitlisted' ? 'warning' : 'success',
       });
     }
-    await notifyAdmins({
+    await notifyOrganizers({
       eventId,
       title: `New registration: ${result.registration.attendee_name}`,
       body: `${result.event.title} · ${result.registration.ticket_type} · ${result.registration.status}`,
@@ -86,29 +87,81 @@ export async function createRegistration({
   return result.registration;
 }
 
-// Cancelling frees a seat, so the longest-waiting person moves up.
-export async function cancelRegistration(registrationId) {
+async function releaseRegistration(registrationId, remove) {
   return withTransaction(async (client) => {
-    const { rows } = await client.query(
-      `update registrations set status = 'cancelled'
-        where id = $1 and status <> 'cancelled' returning *`,
-      [registrationId],
-    );
-    const cancelled = rows[0];
-    if (!cancelled) throw httpError(404, 'Registration not found or already cancelled');
+    const { rows: lookupRows } = await client.query('select event_id from registrations where id = $1', [registrationId]);
+    if (!lookupRows[0]) throw httpError(404, 'Registration not found');
+    await client.query('select id from events where id = $1 for update', [lookupRows[0].event_id]);
 
-    const { rows: promoted } = await client.query(
-      `update registrations set status = 'confirmed'
-        where id = (
-          select id from registrations
-           where event_id = $1 and status = 'waitlisted'
-           order by created_at asc limit 1
-        ) returning *`,
-      [cancelled.event_id],
-    );
+    const { rows } = await client.query('select * from registrations where id = $1 for update', [registrationId]);
+    const registration = rows[0];
+    if (!registration) throw httpError(404, 'Registration not found');
+    if (!remove && registration.status === 'cancelled') {
+      throw httpError(404, 'Registration not found or already cancelled');
+    }
 
-    return { cancelled, promoted: promoted[0] ?? null };
+    if (remove) {
+      await client.query('delete from registrations where id = $1', [registrationId]);
+    } else {
+      await client.query("update registrations set status = 'cancelled' where id = $1", [registrationId]);
+    }
+
+    const freedSeat = registration.status === 'confirmed' || registration.status === 'pending';
+    const { rows: promoted } = freedSeat
+      ? await client.query(
+          `update registrations set status = 'confirmed'
+            where id = (
+              select id from registrations
+               where event_id = $1 and status = 'waitlisted'
+               order by created_at asc limit 1
+            ) returning *`,
+          [registration.event_id],
+        )
+      : { rows: [] };
+
+    return {
+      registration,
+      cancelled: remove ? null : { ...registration, status: 'cancelled' },
+      removed: remove ? registration : null,
+      promoted: promoted[0] ?? null,
+    };
   });
+}
+
+// Only releasing a seat held by a confirmed or pending registration advances the queue.
+export async function cancelRegistration(registrationId) {
+  const { cancelled, promoted } = await releaseRegistration(registrationId, false);
+  return { cancelled, promoted };
+}
+
+export async function removeRegistration(registrationId) {
+  const { removed, promoted } = await releaseRegistration(registrationId, true);
+  return { removed, promoted };
+}
+
+export async function deliverWaitlistPromotion(promoted) {
+  if (!promoted) return null;
+
+  const { rows } = await query('select id, title from events where id = $1', [promoted.event_id]);
+  const event = rows[0] ?? { id: promoted.event_id, title: 'your event' };
+
+  if (promoted.user_id) {
+    await notify({
+      userIds: [promoted.user_id],
+      eventId: promoted.event_id,
+      title: 'A seat opened up',
+      body: `You moved off the waitlist and your ticket is confirmed. Code ${promoted.ticket_code}.`,
+      kind: 'success',
+    });
+  }
+  await notifyOrganizers({
+    eventId: promoted.event_id,
+    title: `Waitlist promoted: ${promoted.attendee_name}`,
+    body: `${event.title} · a seat opened (${promoted.ticket_code}).`,
+    kind: 'success',
+  });
+  const delivered = await deliverTicketEmail({ event, registration: promoted });
+  return delivered.emailDelivery;
 }
 
 export async function attendanceFor(eventId) {

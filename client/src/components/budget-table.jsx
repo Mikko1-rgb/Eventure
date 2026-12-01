@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -17,49 +17,164 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { money, toCents } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const CATEGORIES = ['venue', 'catering', 'av', 'marketing', 'staffing', 'logistics', 'other'];
 
-export default function BudgetTable({ eventId, items, onChanged, readOnly = false }) {
-  const [adding, setAdding] = useState(false);
-  const [category, setCategory] = useState('venue');
+function BudgetLineDialog({ open, onOpenChange, eventId, item = null, onSaved }) {
+  const [category, setCategory] = useState(item?.category ?? 'venue');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
-  const planned = items.reduce((sum, item) => sum + item.planned_cents, 0);
-  const actual = items.reduce((sum, item) => sum + item.actual_cents, 0);
-  const variance = planned - actual;
-  const percent = planned > 0 ? Math.round((actual / planned) * 100) : 0;
+  useEffect(() => {
+    setCategory(CATEGORIES.includes(item?.category) ? item.category : 'venue');
+    setError('');
+  }, [item, open]);
 
-  async function addLine(submitEvent) {
+  async function submit(submitEvent) {
     submitEvent.preventDefault();
     setPending(true);
     setError('');
     const form = new FormData(submitEvent.currentTarget);
+    const body = {
+      label: String(form.get('label') ?? '').trim(),
+      category,
+      plannedCents: toCents(form.get('planned')),
+      actualCents: toCents(form.get('actual')),
+      paid: form.get('paid') === 'on',
+      notes: String(form.get('notes') ?? '').trim() || null,
+    };
     try {
-      await api(`/api/events/${eventId}/budget`, {
-        method: 'POST',
-        body: {
-          label: form.get('label'),
-          category,
-          plannedCents: toCents(form.get('planned')),
-          actualCents: toCents(form.get('actual')),
-          paid: form.get('paid') === 'on',
-          notes: form.get('notes') || null,
-        },
-      });
-      toast.success('Budget line added');
-      setAdding(false);
-      onChanged?.();
+      if (item) await api(`/api/events/budget/${item.id}`, { method: 'PATCH', body });
+      else await api(`/api/events/${eventId}/budget`, { method: 'POST', body });
+      toast.success(item ? 'Budget line updated' : 'Budget line added');
+      onOpenChange(false);
+      onSaved?.();
     } catch (err) {
       setError(err.message);
     } finally {
       setPending(false);
     }
   }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{item ? 'Edit budget line' : 'Add a budget line'}</DialogTitle>
+          <DialogDescription>
+            {item
+              ? 'Update the estimate, enter the final invoice amount, or add vendor notes.'
+              : 'Plan the cost now, replace it with the real number when the invoice lands.'}
+          </DialogDescription>
+        </DialogHeader>
+        <form key={item?.id ?? (open ? 'new' : 'closed')} className="grid gap-4" onSubmit={submit}>
+          <div className="grid gap-1.5">
+            <Label htmlFor="budget-label">What is it for</Label>
+            <Input
+              id="budget-label"
+              name="label"
+              defaultValue={item?.label ?? ''}
+              placeholder="Catering, 320 covers"
+              required
+              autoFocus
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label>Category</Label>
+            <Select value={category} onValueChange={setCategory}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CATEGORIES.map((value) => (
+                  <SelectItem key={value} value={value} className="capitalize">
+                    {value}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="budget-planned">Planned (USD)</Label>
+              <Input
+                id="budget-planned"
+                name="planned"
+                type="number"
+                min={0}
+                step="0.01"
+                defaultValue={item ? item.planned_cents / 100 : 0}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="budget-actual">Actual (USD)</Label>
+              <Input
+                id="budget-actual"
+                name="actual"
+                type="number"
+                min={0}
+                step="0.01"
+                defaultValue={item ? item.actual_cents / 100 : 0}
+              />
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="budget-notes">Notes (optional)</Label>
+            <Textarea
+              id="budget-notes"
+              name="notes"
+              rows={2}
+              defaultValue={item?.notes ?? ''}
+              placeholder="Vendor, invoice #, or payment terms."
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              name="paid"
+              defaultChecked={item?.paid ?? false}
+              className="size-4 accent-[var(--cobalt)]"
+            />
+            Already paid
+          </label>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? 'Saving…' : item ? 'Save changes' : 'Add line'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function BudgetTable({
+  eventId,
+  items,
+  registered = 0,
+  checkedIn = 0,
+  onChanged,
+  readOnly = false,
+}) {
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(null);
+
+  const planned = items.reduce((sum, item) => sum + item.planned_cents, 0);
+  const actual = items.reduce((sum, item) => sum + item.actual_cents, 0);
+  const paidTotal = items.reduce((sum, item) => sum + (item.paid ? item.actual_cents : 0), 0);
+  const openTotal = Math.max(0, actual - paidTotal);
+  const variance = planned - actual;
+  const percent = planned > 0 ? Math.round((actual / planned) * 100) : actual > 0 ? 100 : 0;
+  const costPerGuest = registered > 0 ? Math.round(actual / registered) : null;
+  const costPerAttended = checkedIn > 0 ? Math.round(actual / checkedIn) : null;
 
   async function togglePaid(item) {
     try {
@@ -82,7 +197,7 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
 
   return (
     <div className="grid gap-4">
-      <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-3">
+      <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <div className="text-xs text-muted-foreground">Planned</div>
           <div className="num mt-1 font-display text-xl font-semibold">{money(planned)}</div>
@@ -97,9 +212,27 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
             {money(Math.abs(variance))}
           </div>
         </div>
-        <div className="sm:col-span-3">
+        <div>
+          <div className="text-xs text-muted-foreground">Cost / guest</div>
+          <div className="num mt-1 font-display text-xl font-semibold">
+            {costPerGuest === null ? '—' : money(costPerGuest)}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {registered > 0
+              ? `${registered} registered${costPerAttended !== null ? ` · ${money(costPerAttended)}/attended` : ''}`
+              : 'No guests registered yet'}
+          </p>
+        </div>
+        <div className="sm:col-span-2 lg:col-span-4">
           <Progress value={percent} max={100} tone={percent > 100 ? 'rose' : percent > 85 ? 'apricot' : 'press'} />
-          <p className="mt-1.5 text-xs text-muted-foreground">{percent}% of the planned budget is committed.</p>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            {planned > 0
+              ? `${percent}% of the planned budget is committed.`
+              : actual > 0
+                ? 'Unplanned costs committed.'
+                : 'No costs planned yet.'}
+            {actual > 0 && ` ${money(paidTotal)} paid · ${money(openTotal)} open.`}
+          </p>
         </div>
       </div>
 
@@ -112,7 +245,7 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
               <TableHead className="text-right">Planned</TableHead>
               <TableHead className="text-right">Actual</TableHead>
               <TableHead>Paid</TableHead>
-              {!readOnly && <TableHead className="w-10" />}
+              {!readOnly && <TableHead className="w-20" />}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -125,7 +258,10 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
             )}
             {items.map((item) => (
               <TableRow key={item.id}>
-                <TableCell className="font-medium">{item.label}</TableCell>
+                <TableCell>
+                  <div className="font-medium">{item.label}</div>
+                  {item.notes && <p className="mt-0.5 text-xs text-muted-foreground">{item.notes}</p>}
+                </TableCell>
                 <TableCell className="text-sm text-muted-foreground capitalize">{item.category}</TableCell>
                 <TableCell className="num text-right">{money(item.planned_cents)}</TableCell>
                 <TableCell className={cn('num text-right', item.actual_cents > item.planned_cents && 'text-rose')}>
@@ -143,15 +279,26 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
                 </TableCell>
                 {!readOnly && (
                   <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 text-muted-foreground hover:text-destructive"
-                      onClick={() => remove(item)}
-                      aria-label={`Remove ${item.label}`}
-                    >
-                      <Trash2 />
-                    </Button>
+                    <div className="flex justify-end gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        onClick={() => setEditing(item)}
+                        aria-label={`Edit ${item.label}`}
+                      >
+                        <Pencil />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        onClick={() => remove(item)}
+                        aria-label={`Remove ${item.label}`}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
                   </TableCell>
                 )}
               </TableRow>
@@ -178,57 +325,14 @@ export default function BudgetTable({ eventId, items, onChanged, readOnly = fals
         )}
       </div>
 
-      <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add a budget line</DialogTitle>
-            <DialogDescription>Plan the cost now, replace it with the real number when the invoice lands.</DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={addLine}>
-            <div className="grid gap-1.5">
-              <Label htmlFor="budget-label">What is it for</Label>
-              <Input id="budget-label" name="label" placeholder="Catering, 320 covers" required autoFocus />
-            </div>
-            <div className="grid gap-1.5">
-              <Label>Category</Label>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CATEGORIES.map((value) => (
-                    <SelectItem key={value} value={value} className="capitalize">
-                      {value}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="budget-planned">Planned (USD)</Label>
-                <Input id="budget-planned" name="planned" type="number" min={0} step="0.01" defaultValue="0" />
-              </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="budget-actual">Actual (USD)</Label>
-                <Input id="budget-actual" name="actual" type="number" min={0} step="0.01" defaultValue="0" />
-              </div>
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="paid" className="size-4 accent-[var(--cobalt)]" /> Already paid
-            </label>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={pending}>
-                {pending ? 'Adding…' : 'Add line'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <BudgetLineDialog open={adding} onOpenChange={setAdding} eventId={eventId} onSaved={onChanged} />
+      <BudgetLineDialog
+        open={Boolean(editing)}
+        onOpenChange={(open) => !open && setEditing(null)}
+        eventId={eventId}
+        item={editing}
+        onSaved={onChanged}
+      />
     </div>
   );
 }

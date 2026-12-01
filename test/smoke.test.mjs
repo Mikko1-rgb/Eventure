@@ -11,6 +11,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +26,9 @@ const DATABASE_URL = `postgres://postgres:postgres@127.0.0.1:${PG_PORT}/postgres
 process.env.DATABASE_URL = DATABASE_URL;
 
 let failures = 0;
+const smtpMessages = [];
+let smtpServer = null;
+let smtpRejectNext = false;
 
 function check(name, ok, detail) {
   if (ok) {
@@ -46,6 +50,58 @@ function runNode(args) {
     child.stdout.on('data', (chunk) => { out += chunk; });
     child.stderr.on('data', (chunk) => { out += chunk; });
     child.on('close', (code) => resolve({ code, out }));
+  });
+}
+
+function startSmtpServer() {
+  const server = createServer((socket) => {
+    let pending = '';
+    let data = '';
+    let inData = false;
+    socket.write('220 local.test ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      pending += chunk.toString();
+      let end;
+      while ((end = pending.indexOf('\r\n')) !== -1) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        if (inData) {
+          if (line === '.') {
+            if (smtpRejectNext) {
+              smtpRejectNext = false;
+              socket.write('554 Test delivery failure\r\n');
+            } else {
+              smtpMessages.push(data);
+              socket.write('250 Message accepted\r\n');
+            }
+            data = '';
+            inData = false;
+          } else {
+            data += `${line.startsWith('..') ? line.slice(1) : line}\r\n`;
+          }
+          continue;
+        }
+
+        const command = line.split(' ')[0].toUpperCase();
+        if (command === 'EHLO') socket.write('250-local.test\r\n250 SIZE 5242880\r\n');
+        else if (command === 'HELO' || command === 'MAIL' || command === 'RCPT') socket.write('250 OK\r\n');
+        else if (command === 'DATA') {
+          inData = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (command === 'QUIT') {
+          socket.write('221 Bye\r\n');
+          socket.end();
+        } else socket.write('250 OK\r\n');
+      }
+    });
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', reject);
+      resolve(server);
+    });
   });
 }
 
@@ -114,9 +170,18 @@ try {
   check('every domain table exists', expected.every((name) => tables.includes(name)), tables);
 
   console.log('\n[2] app server');
+  smtpServer = await startSmtpServer();
+  const smtpPort = smtpServer.address().port;
   app = spawn(process.execPath, ['src/server.js'], {
     cwd: PROJECT,
-    env: { ...process.env, DATABASE_URL, PORT: String(APP_PORT) },
+    env: {
+      ...process.env,
+      DATABASE_URL,
+      PORT: String(APP_PORT),
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: String(smtpPort),
+      SMTP_FROM: 'tickets@example.test',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let appLog = '';
@@ -139,25 +204,44 @@ try {
   } else {
     console.log('\n[3] accounts');
     check('guarded /me is 401 when signed out', (await call('/api/auth/me')).status === 401);
+    check('initial workspace setup is open', (await call('/api/auth/setup')).data?.open === true);
+    check('short password 400', (await register('short@example.test', 'Short', 'short')).status === 400);
 
     const owner = await register('owner@example.test', 'Owner Person');
     check('first account is created', owner.status === 201, owner.data);
     check('first account becomes the organizer', owner.data.user?.role === 'admin', owner.data.user);
     check('signup response omits the password hash', !('password_hash' in (owner.data.user ?? {})));
+    check('workspace setup closes after first organizer', (await call('/api/auth/setup')).data?.open === false);
+    check('public signup is locked after initialization 403', (await register('stranger@example.test', 'Stranger')).status === 403);
 
-    const guest = await register('guest@example.test', 'Guest Person');
-    check('later accounts are plain users', guest.data.user?.role === 'user', guest.data.user);
-    check('duplicate email 409', (await register('owner@example.test', 'Clone')).status === 409);
-    check('short password 400', (await register('short@example.test', 'Short', 'short')).status === 400);
+    const createdStaff = await call('/api/users', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { email: 'staff@example.test', password: 'password123', fullName: 'Staff Person', role: 'staff' },
+    });
+    check('organizer can add staff via /api/users 201', createdStaff.status === 201 && createdStaff.data.user?.role === 'staff', createdStaff.data);
+    check('duplicate team email 409', (await call('/api/users', {
+      method: 'POST', cookie: owner.cookie,
+      body: { email: 'owner@example.test', password: 'password123', fullName: 'Clone' },
+    })).status === 409);
+
+    const staffLogin = await call('/api/auth/login', {
+      method: 'POST', body: { email: 'staff@example.test', password: 'password123' },
+    });
+    const staff = { ...staffLogin, cookie: staffLogin.setCookie?.split(';')[0] };
+    check('added staff can sign in', staff.status === 200 && Boolean(staff.cookie), staff.data);
     check('wrong password 401', (await call('/api/auth/login', {
       method: 'POST', body: { email: 'owner@example.test', password: 'nope' },
     })).status === 401);
 
-    console.log('\n[4] organizers only');
-    check('attendee cannot list analytics', (await call('/api/analytics', { cookie: guest.cookie })).status === 403);
-    check('attendee cannot create an event', (await call('/api/events', {
-      method: 'POST', cookie: guest.cookie, body: { title: 'Nope', startsAt: tomorrow(1), endsAt: tomorrow(2) },
-    })).status === 403);
+    console.log('\n[4] organizer/staff access');
+    check('staff cannot manage team accounts 403', (await call('/api/users', { cookie: staff.cookie })).status === 403);
+    check('staff can access organizer analytics', (await call('/api/analytics', { cookie: staff.cookie })).status === 200);
+    const staffEvent = await call('/api/events', {
+      method: 'POST', cookie: staff.cookie,
+      body: { title: 'Staff Event', startsAt: tomorrow(1), endsAt: tomorrow(2) },
+    });
+    check('staff can create an event', staffEvent.status === 201, staffEvent.data);
 
     console.log('\n[5] venues, events and the agenda');
     const venue = await call('/api/venues', {
@@ -195,18 +279,78 @@ try {
 
     const budget = await call(`/api/events/${eventId}/budget`, {
       method: 'POST', cookie: owner.cookie,
-      body: { label: 'Catering', category: 'catering', plannedCents: 100000, actualCents: 120000 },
+      body: { label: 'Catering', category: 'catering', plannedCents: 100000, actualCents: 100000, notes: 'Estimate' },
     });
     check('add budget line 201', budget.status === 201, budget.data);
 
+    const budgetId = budget.data.item?.id;
+    const budgetEdit = await call(`/api/events/budget/${budgetId}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { actualCents: 120000, paid: true, notes: 'Invoice #42' },
+    });
+    check(
+      'edit budget line updates actual, paid and notes',
+      budgetEdit.status === 200
+        && budgetEdit.data.item?.actual_cents === 120000
+        && budgetEdit.data.item?.paid === true
+        && budgetEdit.data.item?.notes === 'Invoice #42',
+      budgetEdit.data,
+    );
+
+    const clearedNote = await call(`/api/events/budget/${budgetId}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { notes: null },
+    });
+    check('edit budget line can clear notes', clearedNote.status === 200 && clearedNote.data.item?.notes === null, clearedNote.data);
+
+    check('negative budget amount 400', (await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { label: 'Bad', category: 'other', plannedCents: -100 },
+    })).status === 400);
+    check('unknown budget category 400', (await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { label: 'Bad cat', category: 'magic', plannedCents: 100 },
+    })).status === 400);
+
+    const tempBudget = await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { label: 'Temporary', category: 'other', plannedCents: 500, actualCents: 500 },
+    });
+    check('delete budget line 200', (await call(`/api/events/budget/${tempBudget.data.item.id}`, {
+      method: 'DELETE', cookie: owner.cookie,
+    })).status === 200);
+
     console.log('\n[6] registration, capacity and the waitlist');
-    const first = await call('/api/registrations', { method: 'POST', cookie: guest.cookie, body: { eventId } });
-    check('attendee registers 201', first.status === 201, first.data);
+    const invitation = await call(`/api/public/events/${event.data.event.slug}`);
+    check('public invitation is available without an account', invitation.status === 200, invitation.data);
+    check('public invitation omits internal event id', !('id' in (invitation.data.event ?? {})));
+    check('legacy attendee registration route requires an account', (await call('/api/registrations', {
+      method: 'POST', body: { eventId },
+    })).status === 401);
+    const first = await call(`/api/public/events/${event.data.event.slug}/register`, {
+      method: 'POST',
+      body: { name: 'Guest Person', email: 'guest@example.test' },
+    });
+    check('guest RSVP succeeds without signing in', first.status === 201, first.data);
     check('first seat is confirmed', first.data.registration?.status === 'confirmed', first.data.registration);
+    const staffNotifications = await call('/api/notifications', { cookie: staff.cookie });
+    check('guest registration notifies organizer staff', staffNotifications.data.notifications
+      .some((notification) => notification.title === 'New registration: Guest Person'));
     const code = first.data.registration?.ticket_code;
     check('a ticket code is issued', /^EVT-[A-Z0-9]{8}$/.test(code ?? ''), code);
-    check('duplicate registration 409', (await call('/api/registrations', {
-      method: 'POST', cookie: guest.cookie, body: { eventId },
+    check('ticket QR is returned immediately', first.data.qrDataUrl?.startsWith('data:image/png;base64,'));
+    check('ticket email is sent over SMTP', first.data.emailDelivery?.sent === true, first.data.emailDelivery);
+    check('SMTP received the guest ticket', smtpMessages.some((message) => message.includes('guest@example.test') && message.includes(code)));
+    smtpRejectNext = true;
+    const mailFailure = await call(`/api/public/events/${staffEvent.data.event.slug}/register`, {
+      method: 'POST',
+      body: { name: 'No Email Guest', email: 'no-email@example.test' },
+    });
+    check('RSVP succeeds when SMTP rejects delivery', mailFailure.status === 201, mailFailure.data);
+    check('failed delivery is reported and ticket remains visible', mailFailure.data.emailDelivery?.sent === false
+      && mailFailure.data.qrDataUrl?.startsWith('data:image/png;base64,'));
+    check('duplicate guest email is rejected', (await call(`/api/public/events/${event.data.event.slug}/register`, {
+      method: 'POST', body: { name: 'Guest Person', email: 'guest@example.test' },
     })).status === 409);
 
     const walkIn = await call(`/api/events/${eventId}/attendees`, {
@@ -216,28 +360,87 @@ try {
     check('a full room sends the next person to the waitlist', walkIn.data.attendee?.status === 'waitlisted', walkIn.data);
 
     console.log('\n[7] QR and attendance');
-    const qr = await call(`/api/registrations/${first.data.registration.id}/qr`, { cookie: guest.cookie });
+    const qr = await call(`/api/registrations/${first.data.registration.id}/qr`, { cookie: staff.cookie });
     check('ticket QR is generated', qr.status === 200 && qr.data.dataUrl?.startsWith('data:image/png;base64,'), qr.data.code);
 
     const scan = await call('/api/registrations/scan', { method: 'POST', cookie: owner.cookie, body: { code } });
     check('first scan checks in', scan.status === 200 && scan.data.action === 'check_in', scan.data);
     const rescan = await call('/api/registrations/scan', { method: 'POST', cookie: owner.cookie, body: { code } });
     check('second scan checks out', rescan.data.action === 'check_out', rescan.data);
+    check('checkout timestamp is saved', (await db.query(
+      'select checked_out_at from registrations where id = $1',
+      [first.data.registration.id],
+    )).rows[0].checked_out_at !== null);
+    check('an already checked-out attendee cannot check out again', (await call(
+      `/api/registrations/${first.data.registration.id}/checkout`,
+      { method: 'POST', cookie: owner.cookie },
+    )).status === 400);
     check('unknown code 404', (await call('/api/registrations/scan', {
       method: 'POST', cookie: owner.cookie, body: { code: 'EVT-NOPE1234' },
     })).status === 404);
-    check('attendee cannot scan', (await call('/api/registrations/scan', {
-      method: 'POST', cookie: guest.cookie, body: { code },
-    })).status === 403);
+    check('staff can scan attendee tickets', (await call('/api/registrations/scan', {
+      method: 'POST', cookie: staff.cookie, body: { code },
+    })).status === 200);
+    const kioskRescan = await call('/api/registrations/scan', {
+      method: 'POST', cookie: owner.cookie, body: { code, mode: 'entry' },
+    });
+    check('kiosk entry mode does not check out an already checked-in guest', kioskRescan.status === 200 && kioskRescan.data.action === 'already_in', kioskRescan.data);
+    check('waitlisted ticket cannot scan in', (await call('/api/registrations/scan', {
+      method: 'POST', cookie: owner.cookie, body: { code: walkIn.data.attendee.ticket_code },
+    })).status === 400);
+    check('ticket from another event is rejected when eventId is scoped', (await call('/api/registrations/scan', {
+      method: 'POST', cookie: owner.cookie, body: { code, eventId: staffEvent.data.event.id },
+    })).status === 400);
 
     const log = await db.query('select count(*)::int as n from attendance_logs');
-    check('both scans are logged', log.rows[0].n === 2, log.rows[0]);
+    check('every scan is logged', log.rows[0].n === 3, log.rows[0]);
 
     console.log('\n[8] cancellation promotes the waitlist');
-    await call(`/api/registrations/${first.data.registration.id}/cancel`, { method: 'POST', cookie: guest.cookie });
+    check('waitlisted attendee cannot be manually checked in', (await call(`/api/registrations/${walkIn.data.attendee.id}/checkin`, {
+      method: 'POST', cookie: staff.cookie,
+    })).status === 400);
+    const cancelRes = await call(`/api/registrations/${first.data.registration.id}/cancel`, {
+      method: 'POST', cookie: staff.cookie,
+    });
     const attendees = await call(`/api/events/${eventId}/attendees`, { cookie: owner.cookie });
     const promoted = attendees.data.attendees.find((person) => person.attendee_name === 'Walk In');
     check('the waitlisted guest moves up', promoted?.status === 'confirmed', promoted?.status);
+    check(
+      'promoted guest receives a ticket email over SMTP',
+      cancelRes.data?.emailDelivery?.sent === true
+        && smtpMessages.some((message) => message.includes('walkin@example.test') && message.includes(promoted.ticket_code)),
+      cancelRes.data,
+    );
+
+    const waitingOne = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting One', attendee_email: 'waiting-one@example.test' },
+    });
+    const waitingTwo = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Two', attendee_email: 'waiting-two@example.test' },
+    });
+    const removedWaitlisted = await call(`/api/events/attendees/${waitingOne.data.attendee.id}`, {
+      method: 'DELETE', cookie: owner.cookie,
+    });
+    check('removing a waitlisted guest does not promote another guest', !removedWaitlisted.data.promoted);
+    const cancelledWaitlisted = await call(`/api/registrations/${waitingTwo.data.attendee.id}/cancel`, {
+      method: 'POST', cookie: owner.cookie,
+    });
+    check('cancelling a waitlisted guest does not promote another guest', !cancelledWaitlisted.data.promoted);
+
+    const waitingThree = await call(`/api/events/${eventId}/attendees`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Three', attendee_email: 'waiting-three@example.test' },
+    });
+    const removedConfirmed = await call(`/api/events/attendees/${promoted.id}`, {
+      method: 'DELETE', cookie: owner.cookie,
+    });
+    check('removing a confirmed attendee promotes the next waitlisted guest', removedConfirmed.data.promoted
+      && removedConfirmed.data.promotedAttendee === 'Waiting Three');
+    check('removed attendee promotion email is sent over SMTP', removedConfirmed.data.emailDelivery?.sent === true
+      && smtpMessages.some((message) => message.includes('waiting-three@example.test')
+        && message.includes(waitingThree.data.attendee.ticket_code)));
 
     const notes = await db.query('select count(*)::int as n from notifications');
     check('the queue move created a notification', notes.rows[0].n > 0, notes.rows[0]);
@@ -253,10 +456,31 @@ try {
       method: 'POST', cookie: owner.cookie, body: { message: 'How is the budget looking?' },
     });
     check('assistant answers from the data', chat.status === 200 && chat.data.reply?.length > 20, chat.data);
-    const recs = await call('/api/assistant/recommendations', { cookie: guest.cookie });
-    check('recommendations are returned', Array.isArray(recs.data?.recommendations), recs.data);
+    const overBudgetChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Which event is over budget?' },
+    });
+    check('assistant identifies over-budget event', overBudgetChat.status === 200 && overBudgetChat.data.reply?.includes('Smoke Test Conference'), overBudgetChat.data);
+    const perGuestChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'What is our cost per guest?' },
+    });
+    check('assistant calculates cost per guest', perGuestChat.status === 200 && /\$[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
+    const recs = await call('/api/assistant/recommendations', { cookie: staff.cookie });
+    check('recommendations endpoint responds for organizer accounts', Array.isArray(recs.data?.recommendations), recs.data);
 
-    console.log('\n[10] pages and unknown routes');
+    console.log('\n[10] existing attendee access is disabled without deleting history');
+    const linkedTicket = await call('/api/registrations', {
+      method: 'POST', cookie: staff.cookie, body: { eventId },
+    });
+    check('organizer registration history exists', linkedTicket.status === 201, linkedTicket.data);
+    await db.query("update users set role = 'user' where id = $1", [staff.data.user.id]);
+    check('legacy attendee login is disabled', (await call('/api/auth/login', {
+      method: 'POST', body: { email: 'staff@example.test', password: 'password123' },
+    })).status === 401);
+    check('legacy attendee session is invalidated', (await call('/api/auth/me', { cookie: staff.cookie })).status === 401);
+    const history = await db.query('select count(*)::int as n from registrations where user_id = $1', [staff.data.user.id]);
+    check('legacy attendee ticket history is preserved', history.rows[0].n === 1, history.rows[0]);
+
+    console.log('\n[11] pages and unknown routes');
     const indexRes = await fetch(`${APP}/`);
     const indexHtml = await indexRes.text();
     check('GET / 200', indexRes.status === 200);
@@ -272,7 +496,7 @@ try {
     check('GET /dashboard.html 404', (await fetch(`${APP}/dashboard.html`)).status === 404);
     check('unknown API endpoint 404', (await call('/api/nope')).status === 404);
 
-    console.log('\n[11] database constraints');
+    console.log('\n[12] database constraints');
     let duplicateEmail = null;
     try {
       await db.query("insert into users (email, password_hash, full_name) values ('owner@example.test', 'x', 'x')");
@@ -305,6 +529,7 @@ try {
     app.kill();
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
+  if (smtpServer) await new Promise((resolve) => smtpServer.close(resolve));
   await server.stop();
   await db.close();
 }

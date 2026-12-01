@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { Camera, CircleCheck, ScanLine, TriangleAlert, X } from 'lucide-react';
+import { Camera, CircleCheck, ScanLine, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,30 @@ import { relative } from '@/lib/format';
 import { useAnalyticsStream } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
+const SCAN_INTERVAL_MS = 120;
+const SAME_CODE_COOLDOWN_MS = 4000;
+
+const ACTION_META = {
+  check_in: {
+    label: 'Checked in',
+    box: 'border-press/30 bg-press/8',
+    text: 'text-press',
+    sub: 'text-press/80',
+  },
+  check_out: {
+    label: 'Checked out',
+    box: 'border-apricot/40 bg-apricot/10',
+    text: 'text-apricot',
+    sub: 'text-apricot/80',
+  },
+  already_in: {
+    label: 'Already checked in',
+    box: 'border-cobalt/30 bg-cobalt/8',
+    text: 'text-cobalt',
+    sub: 'text-cobalt/80',
+  },
+};
+
 export default function CheckinPanel({ eventId = null }) {
   const [code, setCode] = useState('');
   const [result, setResult] = useState(null);
@@ -17,12 +41,62 @@ export default function CheckinPanel({ eventId = null }) {
   const [pending, setPending] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [kioskMode, setKioskMode] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [recent, setRecent] = useState([]);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const loopRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const scanLockRef = useRef(false);
+  const lastSampleRef = useRef(0);
+  const lastScanRef = useRef({ code: '', at: 0 });
+  const mutedRef = useRef(muted);
+  const submitCodeRef = useRef(null);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  const playTone = useCallback((kind) => {
+    if (mutedRef.current) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') ctx.resume();
+
+      const now = ctx.currentTime;
+      const notes =
+        kind === 'error'
+          ? [[220, 0, 0.14]]
+          : kind === 'already_in'
+            ? [[523.25, 0, 0.09]]
+            : [
+                [587.33, 0, 0.08],
+                [880, 0.09, 0.12],
+              ];
+
+      for (const [freq, offset, duration] of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = kind === 'error' ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, now + offset);
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + offset + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + duration + 0.02);
+      }
+    } catch {
+      // Ignore audio failures when autoplay/WebAudio is unavailable.
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (loopRef.current) cancelAnimationFrame(loopRef.current);
@@ -31,10 +105,16 @@ export default function CheckinPanel({ eventId = null }) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    scanLockRef.current = false;
     setCameraOn(false);
   }, []);
 
-  useEffect(() => stopCamera, [stopCamera]);
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      audioCtxRef.current?.close().catch(() => {});
+    };
+  }, [stopCamera]);
 
   useAnalyticsStream({
     onCheckin: (entry) => {
@@ -45,26 +125,37 @@ export default function CheckinPanel({ eventId = null }) {
 
   const submitCode = useCallback(
     async (rawCode, method = 'manual') => {
-      const value = String(rawCode ?? '').trim();
+      const value = String(rawCode ?? '').trim().toUpperCase();
       if (!value) return;
       setPending(true);
       setError('');
       try {
         const data = await api('/api/registrations/scan', {
           method: 'POST',
-          body: { code: value, method },
+          body: {
+            code: value,
+            method,
+            mode: kioskMode ? 'entry' : 'toggle',
+            ...(eventId ? { eventId } : {}),
+          },
         });
-        setResult(data);
+        setResult({ ...data, stamp: Date.now() });
         setCode('');
+        playTone(data.action === 'already_in' ? 'already_in' : 'success');
       } catch (err) {
         setResult(null);
         setError(err.message);
+        playTone('error');
       } finally {
         setPending(false);
       }
     },
-    [],
+    [eventId, kioskMode, playTone],
   );
+
+  useEffect(() => {
+    submitCodeRef.current = submitCode;
+  }, [submitCode]);
 
   async function startCamera() {
     setCameraError('');
@@ -80,20 +171,31 @@ export default function CheckinPanel({ eventId = null }) {
       video.srcObject = stream;
       await video.play();
 
-      const tick = () => {
+      const tick = (now) => {
         const canvas = canvasRef.current;
         if (!videoRef.current || !canvas || !streamRef.current) return;
-        if (video.readyState === video.HAVE_ENOUGH_DATA) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
+
+        if (!scanLockRef.current && now - lastSampleRef.current >= SCAN_INTERVAL_MS && video.readyState === video.HAVE_ENOUGH_DATA) {
+          lastSampleRef.current = now;
+          const scale = video.videoWidth > 720 ? 720 / video.videoWidth : 1;
+          canvas.width = Math.round(video.videoWidth * scale);
+          canvas.height = Math.round(video.videoHeight * scale);
           const context = canvas.getContext('2d', { willReadFrequently: true });
           context.drawImage(video, 0, 0, canvas.width, canvas.height);
           const frame = context.getImageData(0, 0, canvas.width, canvas.height);
           const found = jsQR(frame.data, frame.width, frame.height, { inversionAttempts: 'dontInvert' });
+
           if (found?.data) {
-            stopCamera();
-            submitCode(found.data, 'qr');
-            return;
+            const scanned = found.data.trim().toUpperCase();
+            const isCoolingDown =
+              lastScanRef.current.code === scanned && Date.now() - lastScanRef.current.at < SAME_CODE_COOLDOWN_MS;
+            if (scanned && !isCoolingDown) {
+              lastScanRef.current = { code: scanned, at: Date.now() };
+              scanLockRef.current = true;
+              Promise.resolve(submitCodeRef.current?.(scanned, 'qr')).finally(() => {
+                scanLockRef.current = false;
+              });
+            }
           }
         }
         loopRef.current = requestAnimationFrame(tick);
@@ -108,6 +210,8 @@ export default function CheckinPanel({ eventId = null }) {
       stopCamera();
     }
   }
+
+  const outcome = result ? ACTION_META[result.action] ?? ACTION_META.check_in : null;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1.15fr_1fr]">
@@ -138,21 +242,42 @@ export default function CheckinPanel({ eventId = null }) {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Scanning a code that is already in checks that person out again, so the desk never needs a mode switch.
+            {kioskMode
+              ? 'Entry kiosk mode: confirmed guests check in once and duplicate scans will not check them out.'
+              : 'In / Out mode: first scan checks a guest in, the next scan checks them out.'}
           </p>
         </form>
 
-        <div className="mt-4 flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           {cameraOn ? (
             <Button type="button" variant="outline" size="sm" onClick={stopCamera}>
               <X /> Stop camera
             </Button>
           ) : (
             <Button type="button" variant="outline" size="sm" onClick={startCamera}>
-              <Camera /> Scan with camera
+              <Camera /> Open continuous scanner
             </Button>
           )}
-          {cameraOn && <span className="text-xs text-muted-foreground">Point the camera at a ticket QR</span>}
+          <Button
+            type="button"
+            variant={kioskMode ? 'secondary' : 'outline'}
+            size="sm"
+            onClick={() => setKioskMode((value) => !value)}
+            aria-pressed={kioskMode}
+          >
+            {kioskMode ? 'Mode: Entry kiosk' : 'Mode: In / Out toggle'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="ml-auto size-8 text-muted-foreground"
+            onClick={() => setMuted((value) => !value)}
+            aria-label={muted ? 'Unmute scan sound' : 'Mute scan sound'}
+            title={muted ? 'Unmute scan sound' : 'Mute scan sound'}
+          >
+            {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+          </Button>
         </div>
 
         {cameraError && (
@@ -161,25 +286,35 @@ export default function CheckinPanel({ eventId = null }) {
           </p>
         )}
 
-        <div className={cn('mt-3 overflow-hidden rounded-md border bg-ink', cameraOn ? 'block' : 'hidden')}>
+        <div className={cn('relative mt-3 overflow-hidden rounded-md border bg-ink', cameraOn ? 'block' : 'hidden')}>
           <video ref={videoRef} className="aspect-video w-full object-cover" muted playsInline />
           <canvas ref={canvasRef} className="hidden" />
+          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-background/85 px-2.5 py-1 text-[11px] font-medium backdrop-blur-xs">
+                <span className="pulse-dot" />
+                {pending ? 'Checking ticket…' : 'Ready — hold QR code up to scan'}
+              </span>
+            </div>
+            <div className="mx-auto my-auto size-36 rounded-lg border-2 border-dashed border-white/65 shadow-[0_0_0_9999px_rgba(0,0,0,0.18)]" />
+            <div className="h-4" />
+          </div>
         </div>
 
-        {result && (
-          <div className="mt-4 flex items-start gap-3 rounded-md border border-press/30 bg-press/8 px-3 py-3">
-            <CircleCheck className="mt-0.5 size-5 shrink-0 text-press" />
+        {result && outcome && (
+          <div key={result.stamp} className={cn('mt-4 flex items-start gap-3 rounded-md border px-3 py-3', outcome.box)}>
+            <CircleCheck className={cn('mt-0.5 size-5 shrink-0', outcome.text)} />
             <div className="min-w-0">
-              <p className="text-sm font-medium text-press">
-                {result.action === 'check_in' ? 'Checked in' : 'Checked out'} · {result.attendeeName}
+              <p className={cn('text-sm font-medium', outcome.text)}>
+                {outcome.label} · {result.attendeeName}
               </p>
-              <p className="truncate text-xs text-press/80">
+              <p className={cn('truncate text-xs', outcome.sub)}>
                 {result.eventTitle} · {result.ticketType}
               </p>
             </div>
             <button
               type="button"
-              className="ml-auto text-press/60 hover:text-press"
+              className={cn('ml-auto opacity-60 hover:opacity-100', outcome.text)}
               onClick={() => setResult(null)}
               aria-label="Dismiss"
             >
@@ -192,6 +327,14 @@ export default function CheckinPanel({ eventId = null }) {
           <div className="mt-4 flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/8 px-3 py-3 text-destructive">
             <TriangleAlert className="mt-0.5 size-5 shrink-0" />
             <p className="text-sm">{error}</p>
+            <button
+              type="button"
+              className="ml-auto opacity-60 hover:opacity-100"
+              onClick={() => setError('')}
+              aria-label="Dismiss error"
+            >
+              <X className="size-4" />
+            </button>
           </div>
         )}
       </div>

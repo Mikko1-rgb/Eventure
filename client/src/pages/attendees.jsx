@@ -26,7 +26,7 @@ export default function AttendeesPage() {
 
   const list = useApi(`/api/registrations/all?${params.toString()}`);
   const attendees = list.data?.registrations ?? [];
-  const checkedIn = attendees.filter((person) => person.checked_in_at).length;
+  const checkedIn = attendees.filter((person) => person.checked_in_at && !person.checked_out_at).length;
   const waitlisted = attendees.filter((person) => person.status === 'waitlisted').length;
 
   return (

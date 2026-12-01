@@ -60,7 +60,7 @@ const money = (cents) =>
   );
 
 async function buildContext(user) {
-  const [events, totals, budget, venues] = await Promise.all([
+  const [events, totals, budget, eventBudgets, venues] = await Promise.all([
     query(`
       select e.title, e.status, e.category, e.starts_at, e.capacity, v.name as venue,
         (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
@@ -80,17 +80,45 @@ async function buildContext(user) {
       select coalesce(sum(planned_cents), 0)::int as planned, coalesce(sum(actual_cents), 0)::int as actual
       from budget_items
     `),
+    query(`
+      select e.title, e.status,
+        (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
+        coalesce(sum(b.planned_cents), 0)::int as planned,
+        coalesce(sum(b.actual_cents), 0)::int as actual
+      from events e left join budget_items b on b.event_id = e.id
+      group by e.id, e.title, e.status, e.starts_at
+      order by e.starts_at desc
+      limit 20
+    `),
     query('select name, city, capacity from venues order by name limit 10'),
   ]);
 
-  return { events: events.rows, totals: totals.rows[0], budget: budget.rows[0], venues: venues.rows, user };
+  return {
+    events: events.rows,
+    totals: totals.rows[0],
+    budget: budget.rows[0],
+    eventBudgets: eventBudgets.rows,
+    venues: venues.rows,
+    user,
+  };
 }
 
 function contextText(context) {
+  const globalPerGuest =
+    context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : 'n/a';
   const lines = [
     `Operator: ${context.user.full_name} (${context.user.role})`,
     `Totals: ${context.totals.events} events, ${context.totals.registrations} registrations, ${context.totals.checked_in} checked in, ${context.totals.venues} venues.`,
-    `Budget: ${money(context.budget.planned)} planned, ${money(context.budget.actual)} committed.`,
+    `Budget totals: ${money(context.budget.planned)} planned, ${money(context.budget.actual)} committed, ${globalPerGuest} per registered guest.`,
+    'Event budgets:',
+    ...context.eventBudgets.map((e) => {
+      const diff = e.planned - e.actual;
+      const perGuest = e.registered > 0 ? `${money(Math.round(e.actual / e.registered))}/registered` : 'no guests yet';
+      const perAttended = e.checked_in > 0 ? `, ${money(Math.round(e.actual / e.checked_in))}/attended` : '';
+      const status = diff < 0 ? `${money(Math.abs(diff))} OVER plan` : `${money(diff)} left of plan`;
+      return `- ${e.title} (${e.status}): ${money(e.actual)} committed vs ${money(e.planned)} planned (${status}); ${e.registered} registered (${perGuest}${perAttended}).`;
+    }),
     'Upcoming events:',
     ...context.events.map(
       (e) =>
@@ -117,9 +145,35 @@ function localAnswer(message, context) {
   const format = (d) =>
     new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+  if (/per attendee|per guest|per person|per head|cost per/.test(text)) {
+    const withGuests = context.eventBudgets.filter((e) => e.registered > 0 && e.actual > 0);
+    const globalPerGuest =
+      context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : '$0';
+    if (withGuests.length === 0) {
+      return `Across all events, average cost is ${globalPerGuest} per registered guest (${money(context.budget.actual)} committed across ${context.totals.registrations} registrations).`;
+    }
+    const breakdown = withGuests
+      .slice(0, 3)
+      .map((e) => `${e.title}: ${money(Math.round(e.actual / e.registered))}/guest (${e.registered} registered)`)
+      .join('; ');
+    return `Overall cost is ${globalPerGuest} per registered guest. By event: ${breakdown}.`;
+  }
+  if (/over budget|over plan|exceed|overspend/.test(text)) {
+    const over = context.eventBudgets.filter((e) => e.actual > e.planned);
+    if (over.length === 0) {
+      return `No event is currently over budget — ${money(context.budget.actual)} committed against ${money(context.budget.planned)} planned overall.`;
+    }
+    return `Over budget: ${over
+      .map((e) => `${e.title} (${money(e.actual)} committed vs ${money(e.planned)} planned, ${money(e.actual - e.planned)} over)`)
+      .join('; ')}.`;
+  }
   if (/budget|cost|spend|money|expense/.test(text)) {
     const variance = context.budget.planned - context.budget.actual;
-    return `You have ${money(context.budget.planned)} planned and ${money(context.budget.actual)} committed, leaving ${money(variance)} ${variance >= 0 ? 'unspent' : 'over plan'}. Open any event and its Budget tab to adjust a line.`;
+    const perGuest =
+      context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : '$0';
+    const over = context.eventBudgets.filter((e) => e.actual > e.planned);
+    const overNote = over.length > 0 ? ` Over plan: ${over.map((e) => e.title).join(', ')}.` : '';
+    return `You have ${money(context.budget.planned)} planned and ${money(context.budget.actual)} committed (${perGuest}/guest), leaving ${money(Math.abs(variance))} ${variance >= 0 ? 'unspent' : 'over plan'}.${overNote}`;
   }
   if (/check|attend|scan|door|turnout/.test(text)) {
     const rate = context.totals.registrations

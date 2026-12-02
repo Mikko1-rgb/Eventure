@@ -4,7 +4,6 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppShell from './components/app-shell.jsx';
 import { PageLoading } from './components/shared.jsx';
 import { isOrganizer, useAuth } from './lib/session.jsx';
-import HomePage from './pages/home.jsx';
 import SignInPage from './pages/sign-in.jsx';
 
 const AssistantPage = lazy(() => import('./pages/assistant.jsx'));
@@ -12,6 +11,7 @@ const AttendeesPage = lazy(() => import('./pages/attendees.jsx'));
 const DeskPage = lazy(() => import('./pages/desk.jsx'));
 const EventDetailPage = lazy(() => import('./pages/event-detail.jsx'));
 const EventsPage = lazy(() => import('./pages/events.jsx'));
+const HomePage = lazy(() => import('./pages/home.jsx'));
 const NotificationsPage = lazy(() => import('./pages/notifications.jsx'));
 const PublicEventPage = lazy(() => import('./pages/public-event.jsx'));
 const ReportsPage = lazy(() => import('./pages/reports.jsx'));

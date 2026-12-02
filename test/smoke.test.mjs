@@ -178,6 +178,7 @@ try {
       ...process.env,
       DATABASE_URL,
       PORT: String(APP_PORT),
+      GEMINI_API_KEY: '',
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: String(smtpPort),
       SMTP_FROM: 'tickets@example.test',
@@ -246,9 +247,36 @@ try {
     console.log('\n[5] venues, events and the agenda');
     const venue = await call('/api/venues', {
       method: 'POST', cookie: owner.cookie,
-      body: { name: 'Test Hall', city: 'Testville', capacity: 40 },
+      body: {
+        name: 'Test Hall',
+        city: 'Testville',
+        capacity: 40,
+        layoutConfig: {
+          modelUrl: '',
+          roomWidth: 20,
+          roomDepth: 16,
+          items: [
+            { id: 'st-1', type: 'stage', x: 0, z: -6, rotation: 0, label: 'Stage', width: 8, depth: 2.5 },
+            { id: 'r-a', type: 'chair_row', x: 0, z: 0, rotation: 0, label: 'A', seatCount: 6, rowCount: 2, spacing: 0.9, tier: 'standard' },
+          ],
+        },
+      },
     });
     check('create venue 201', venue.status === 201, venue.data);
+    check(
+      'venue layout_config persists on create',
+      Array.isArray(venue.data.venue?.layout_config?.items) && venue.data.venue.layout_config.items.length === 2,
+      venue.data.venue?.layout_config,
+    );
+    const venuesRead = await call('/api/venues', { cookie: owner.cookie });
+    const foundVenue = venuesRead.data?.venues?.find((v) => v.id === venue.data.venue?.id);
+    check(
+      'venue layout_config reads back from GET /api/venues',
+      foundVenue?.layout_config?.items?.[1]?.label === 'A',
+      foundVenue?.layout_config,
+    );
+    const modelsRes = await call('/api/venues/models', { cookie: owner.cookie });
+    check('venue models endpoint responds 200', modelsRes.status === 200 && Array.isArray(modelsRes.data?.models), modelsRes.data);
 
     const event = await call('/api/events', {
       method: 'POST', cookie: owner.cookie,
@@ -329,10 +357,40 @@ try {
     })).status === 401);
     const first = await call(`/api/public/events/${event.data.event.slug}/register`, {
       method: 'POST',
-      body: { name: 'Guest Person', email: 'guest@example.test' },
+      body: { name: 'Guest Person', email: 'guest@example.test', seatId: 'row-A-1', seatLabel: 'Row A · Seat 1' },
     });
     check('guest RSVP succeeds without signing in', first.status === 201, first.data);
     check('first seat is confirmed', first.data.registration?.status === 'confirmed', first.data.registration);
+    check('booked seat is stamped on registration', first.data.registration?.seat_id === 'row-A-1' && first.data.registration?.seat_label === 'Row A · Seat 1', first.data.registration);
+    const afterBook = await call(`/api/public/events/${event.data.event.slug}`);
+    check('takenSeats includes booked seat without PII', Array.isArray(afterBook.data?.takenSeats) && afterBook.data.takenSeats.includes('row-A-1'), afterBook.data);
+
+    // Verify concurrent/duplicate seat booking returns 409 Conflict on a multi-seat event
+    const seatedEvent = await call('/api/events', {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Seated Demo', venueId: venue.data.venue.id, capacity: 10, status: 'published', startsAt: tomorrow(36), endsAt: tomorrow(40) },
+    });
+    const seatOne = await call(`/api/public/events/${seatedEvent.data.event.slug}/register`, {
+      method: 'POST',
+      body: { name: 'Seat Alpha', email: 'seat-alpha@example.test', seatId: 'row-A-2', seatLabel: 'Row A · Seat 2' },
+    });
+    check('first guest claims seat row-A-2', seatOne.status === 201 && seatOne.data.registration?.seat_id === 'row-A-2', seatOne.data);
+    const seatConflict = await call(`/api/public/events/${seatedEvent.data.event.slug}/register`, {
+      method: 'POST',
+      body: { name: 'Seat Beta', email: 'seat-beta@example.test', seatId: 'row-A-2', seatLabel: 'Row A · Seat 2' },
+    });
+    check('double-booking the same seat returns 409 Conflict', seatConflict.status === 409, seatConflict.data);
+    const seatedEventDetail = await call(`/api/events/${seatedEvent.data.event.id}`, { cookie: owner.cookie });
+    check(
+      'organizer GET /api/events/:id returns real seatAssignments, seatedCount & totalSeats',
+      seatedEventDetail.status === 200
+        && seatedEventDetail.data.seatedCount === 1
+        && seatedEventDetail.data.totalSeats === 12
+        && Array.isArray(seatedEventDetail.data.seatAssignments)
+        && seatedEventDetail.data.seatAssignments[0]?.seatId === 'row-A-2'
+        && seatedEventDetail.data.seatAssignments[0]?.attendeeName === 'Seat Alpha',
+      seatedEventDetail.data,
+    );
     const staffNotifications = await call('/api/notifications', { cookie: staff.cookie });
     check('guest registration notifies organizer staff', staffNotifications.data.notifications
       .some((notification) => notification.title === 'New registration: Guest Person'));
@@ -452,10 +510,20 @@ try {
     check('analytics tracks the budget', analytics.data.totals?.budget_actual === 120000, analytics.data.totals);
     check('the trend is 14 days', analytics.data.trend?.length === 14);
 
+    const aiStatus = await call('/api/assistant/status', { cookie: owner.cookie });
+    check('assistant status reports offline local mode without key', aiStatus.status === 200 && aiStatus.data?.mode === 'local', aiStatus.data);
     const chat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'How is the budget looking?' },
     });
-    check('assistant answers from the data', chat.status === 200 && chat.data.reply?.length > 20, chat.data);
+    check('assistant answers from the data', chat.status === 200 && chat.data.source === 'local' && chat.data.reply?.length > 20, chat.data);
+    const seatChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'How many 3D seats are picked?' },
+    });
+    check('offline assistant reports live 3D seat counts', seatChat.status === 200 && seatChat.data.source === 'local' && /3D seats/i.test(seatChat.data.reply ?? ''), seatChat.data);
+    const attendeeChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Find attendee Seat Alpha' },
+    });
+    check('offline assistant looks up attendees from Postgres', attendeeChat.status === 200 && attendeeChat.data.reply?.includes('Seat Alpha'), attendeeChat.data);
     const overBudgetChat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'Which event is over budget?' },
     });

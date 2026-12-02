@@ -30,13 +30,13 @@ export function useApi(path) {
 
 // One EventSource per dashboard. Every write on the server publishes a fresh
 // snapshot down this stream, which is what makes the numbers live.
-export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification }) {
+export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification, onSeatBooked }) {
   const [connected, setConnected] = useState(false);
-  const handlers = useRef({ onSnapshot, onCheckin, onNotification });
+  const handlers = useRef({ onSnapshot, onCheckin, onNotification, onSeatBooked });
 
   // Keep the latest callbacks without re-opening the stream on every render.
   useEffect(() => {
-    handlers.current = { onSnapshot, onCheckin, onNotification };
+    handlers.current = { onSnapshot, onCheckin, onNotification, onSeatBooked };
   });
 
   useEffect(() => {
@@ -57,6 +57,10 @@ export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification }) {
     source.addEventListener('checkin', (event) => {
       const payload = read(event);
       if (payload) handlers.current.onCheckin?.(payload);
+    });
+    source.addEventListener('seat_booked', (event) => {
+      const payload = read(event);
+      if (payload) handlers.current.onSeatBooked?.(payload);
     });
     source.addEventListener('notification', () => handlers.current.onNotification?.());
     source.onopen = () => setConnected(true);

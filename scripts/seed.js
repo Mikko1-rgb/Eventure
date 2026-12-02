@@ -75,21 +75,74 @@ async function main() {
   // --- venues --------------------------------------------------------------
   const venueSpecs = [
     ['The Foundry', '221 SE Ash St', 'Portland, OR', 420, 'Dana Whitcombe', '+1 503 555 0141', 48000,
-      'Loading dock on the north side. Rigging points rated for 800 kg.'],
+      'Loading dock on the north side. Rigging points rated for 800 kg.',
+      {
+        modelUrl: '',
+        roomWidth: 24,
+        roomDepth: 18,
+        items: [
+          { id: 'stage-1', type: 'stage', x: 0, z: -6.8, rotation: 0, label: 'Main Stage', width: 9.6, depth: 3.0 },
+          { id: 'rt-1', type: 'round_table', x: -4.4, z: -2.2, rotation: 0, label: 'T1', seatCount: 6, radius: 1.0, tier: 'vip' },
+          { id: 'rt-2', type: 'round_table', x: 4.4, z: -2.2, rotation: 0, label: 'T2', seatCount: 6, radius: 1.0, tier: 'vip' },
+          { id: 'rt-3', type: 'round_table', x: -7.2, z: 1.8, rotation: 0, label: 'T3', seatCount: 6, radius: 1.0, tier: 'standard' },
+          { id: 'rt-4', type: 'round_table', x: 0, z: 1.8, rotation: 0, label: 'T4', seatCount: 6, radius: 1.0, tier: 'standard' },
+          { id: 'rt-5', type: 'round_table', x: 7.2, z: 1.8, rotation: 0, label: 'T5', seatCount: 6, radius: 1.0, tier: 'standard' },
+          { id: 'rt-6', type: 'round_table', x: -4.4, z: 5.2, rotation: 0, label: 'T6', seatCount: 6, radius: 1.0, tier: 'standard' },
+          { id: 'rt-7', type: 'round_table', x: 4.4, z: 5.2, rotation: 0, label: 'T7', seatCount: 6, radius: 1.0, tier: 'standard' },
+          { id: 'desk-1', type: 'desk', x: 0, z: 7.8, rotation: 0, label: 'Check-In', width: 3.4, depth: 0.9 },
+        ],
+      }],
     ['Lantern Hall', '88 Belltown Ave', 'Seattle, WA', 180, 'Sam Oduya', '+1 206 555 0118', 26000,
-      'House PA and 12 moving heads included in the rate.'],
+      'House PA and 12 moving heads included in the rate.',
+      {
+        modelUrl: '',
+        roomWidth: 22,
+        roomDepth: 18,
+        items: [
+          { id: 'stage-1', type: 'stage', x: 0, z: -6.8, rotation: 0, label: 'Main Stage', width: 10.5, depth: 3.2 },
+          { id: 'row-vip', type: 'chair_row', x: 0, z: -3.2, rotation: 0, label: 'VIP', seatCount: 10, rowCount: 1, spacing: 0.92, tier: 'vip' },
+          { id: 'block-l', type: 'chair_row', x: -4.4, z: 1.0, rotation: 0.08, label: 'A', seatCount: 6, rowCount: 6, spacing: 0.9, tier: 'standard' },
+          { id: 'block-r', type: 'chair_row', x: 4.4, z: 1.0, rotation: -0.08, label: 'G', seatCount: 6, rowCount: 6, spacing: 0.9, tier: 'standard' },
+          { id: 'desk-1', type: 'desk', x: 0, z: 7.4, rotation: 0, label: 'Check-In', width: 3.6, depth: 0.9 },
+        ],
+      }],
     ['Pier 9 Warehouse', 'Pier 9, Embarcadero', 'San Francisco, CA', 900, 'Renata Cruz', '+1 415 555 0177', 72000,
-      'Raw space. No heating, so bring a plan for the evening.'],
+      'Raw space. No heating, so bring a plan for the evening.',
+      {
+        modelUrl: '',
+        roomWidth: 26,
+        roomDepth: 20,
+        items: [
+          { id: 'stage-1', type: 'stage', x: 0, z: -7.4, rotation: 0, label: 'Live Stage', width: 14.0, depth: 3.8 },
+          { id: 'vip-1', type: 'chair_row', x: 0, z: -3.2, rotation: 0, label: 'V', seatCount: 12, rowCount: 2, spacing: 0.92, tier: 'vip' },
+          { id: 'main-l', type: 'chair_row', x: -5.4, z: 1.8, rotation: 0.1, label: 'A', seatCount: 7, rowCount: 5, spacing: 0.92, tier: 'standard' },
+          { id: 'main-r', type: 'chair_row', x: 5.4, z: 1.8, rotation: -0.1, label: 'F', seatCount: 7, rowCount: 5, spacing: 0.92, tier: 'standard' },
+          { id: 'desk-1', type: 'desk', x: 0, z: 8.2, rotation: 0, label: 'Door Desk', width: 4.0, depth: 0.95 },
+        ],
+      }],
     ['Studio Kestrel', '14 Kestrel Lane', 'Austin, TX', 60, 'Hana Takahashi', '+1 512 555 0192', 15000,
-      'Two rooms, 18 workstations, excellent light.'],
+      'Two rooms, 18 workstations, excellent light.',
+      {
+        modelUrl: '',
+        roomWidth: 18,
+        roomDepth: 15,
+        items: [
+          { id: 'stage-1', type: 'stage', x: 0, z: -5.5, rotation: 0, label: 'Podium', width: 6.4, depth: 2.4 },
+          { id: 't1', type: 'rect_table', x: -4.2, z: -1.6, rotation: 0, label: 'T1', seatCount: 6, width: 2.6, depth: 1.1, tier: 'vip' },
+          { id: 't2', type: 'rect_table', x: 4.2, z: -1.6, rotation: 0, label: 'T2', seatCount: 6, width: 2.6, depth: 1.1, tier: 'vip' },
+          { id: 't3', type: 'rect_table', x: -4.2, z: 1.8, rotation: 0, label: 'T3', seatCount: 6, width: 2.6, depth: 1.1, tier: 'standard' },
+          { id: 't4', type: 'rect_table', x: 4.2, z: 1.8, rotation: 0, label: 'T4', seatCount: 6, width: 2.6, depth: 1.1, tier: 'standard' },
+          { id: 'desk-1', type: 'desk', x: 0, z: 6.2, rotation: 0, label: 'Check-In', width: 2.8, depth: 0.85 },
+        ],
+      }],
   ];
 
   const venues = [];
-  for (const [name, address, city, capacity, contactName, contactPhone, rate, notes] of venueSpecs) {
+  for (const [name, address, city, capacity, contactName, contactPhone, rate, notes, layoutConfig] of venueSpecs) {
     const { rows } = await query(
-      `insert into venues (name, address, city, capacity, contact_name, contact_phone, hourly_rate_cents, notes)
-       values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-      [name, address, city, capacity, contactName, contactPhone, rate, notes],
+      `insert into venues (name, address, city, capacity, contact_name, contact_phone, hourly_rate_cents, notes, layout_config)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) returning *`,
+      [name, address, city, capacity, contactName, contactPhone, rate, notes, JSON.stringify(layoutConfig)],
     );
     venues.push(rows[0]);
   }
@@ -277,10 +330,31 @@ async function main() {
     { event: 4, count: 164, checkedIn: 151, waitlisted: 0 },
   ];
 
+  const demoSeatsByEvent = {
+    0: [
+      ['table-T1-1', 'Table 1 · Seat 1'], ['table-T1-2', 'Table 1 · Seat 2'], ['table-T1-3', 'Table 1 · Seat 3'],
+      ['table-T2-1', 'Table 2 · Seat 1'], ['table-T2-2', 'Table 2 · Seat 2'],
+      ['table-T3-1', 'Table 3 · Seat 1'], ['table-T4-2', 'Table 4 · Seat 2'], ['table-T4-3', 'Table 4 · Seat 3'],
+      ['table-T5-1', 'Table 5 · Seat 1'], ['table-T6-4', 'Table 6 · Seat 4'],
+    ],
+    1: [
+      ['row-VIP-3', 'Row VIP · Seat 3'], ['row-VIP-4', 'Row VIP · Seat 4'], ['row-VIP-5', 'Row VIP · Seat 5'],
+      ['row-A-1', 'Row A · Seat 1'], ['row-A-2', 'Row A · Seat 2'], ['row-A-3', 'Row A · Seat 3'],
+      ['row-B-2', 'Row B · Seat 2'], ['row-B-3', 'Row B · Seat 3'], ['row-C-4', 'Row C · Seat 4'],
+      ['row-G-1', 'Row G · Seat 1'], ['row-G-2', 'Row G · Seat 2'], ['row-H-3', 'Row H · Seat 3'],
+    ],
+    2: [
+      ['row-V-4', 'Row V · Seat 4'], ['row-V-5', 'Row V · Seat 5'], ['row-V-6', 'Row V · Seat 6'],
+      ['row-A-1', 'Row A · Seat 1'], ['row-A-2', 'Row A · Seat 2'], ['row-B-3', 'Row B · Seat 3'],
+      ['row-F-2', 'Row F · Seat 2'], ['row-F-3', 'Row F · Seat 3'],
+    ],
+  };
+
   let cursor = 0;
 
   for (const plan of plans) {
     const event = events[plan.event];
+    const seatPool = demoSeatsByEvent[plan.event] ?? [];
 
     for (let i = 0; i < plan.count; i += 1) {
       const [poolName, poolEmail, poolCompany] = NAMES[cursor % NAMES.length];
@@ -292,13 +366,14 @@ async function main() {
 
       const waitlisted = i >= plan.count - plan.waitlisted;
       const checkedIn = !waitlisted && i < plan.checkedIn;
+      const assignedSeat = !waitlisted && i < seatPool.length ? seatPool[i] : [null, null];
       const createdAt = new Date(Date.now() - Math.floor(Math.random() * 13) * DAY - i * 3600000);
 
       const { rows } = await query(
         `insert into registrations
            (event_id, user_id, attendee_name, attendee_email, company, ticket_type, status,
-            ticket_code, created_at, checked_in_at, checked_out_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+            ticket_code, seat_id, seat_label, created_at, checked_in_at, checked_out_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
         [
           event.id,
           null,
@@ -308,6 +383,8 @@ async function main() {
           TICKET_TYPES[i % TICKET_TYPES.length],
           waitlisted ? 'waitlisted' : 'confirmed',
           ticketCode(),
+          assignedSeat[0],
+          assignedSeat[1],
           createdAt,
           checkedIn ? new Date(event.starts_at.getTime() + i * 90000) : null,
           checkedIn && plan.event === 4 ? new Date(event.ends_at.getTime()) : null,

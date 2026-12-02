@@ -81,6 +81,12 @@ export default function TicketDetailPage() {
             <p className="text-xs text-muted-foreground">{ticket.attendee_email}</p>
 
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+              {ticket.seat_label && (
+                <div className="col-span-2 rounded-lg border border-press/30 bg-press/8 px-3 py-2">
+                  <dt className="num text-[10px] font-semibold tracking-[0.14em] text-press/80 uppercase">Seat</dt>
+                  <dd className="mt-0.5 font-display text-base font-semibold text-press">{ticket.seat_label}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-xs text-muted-foreground">Ticket</dt>
                 <dd className="capitalize">{ticket.ticket_type}</dd>

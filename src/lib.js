@@ -45,3 +45,21 @@ export const EVENT_STATUSES = ['draft', 'published', 'live', 'completed', 'cance
 export const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
 export const BUDGET_CATEGORIES = ['venue', 'catering', 'av', 'marketing', 'staffing', 'logistics', 'other'];
 export const EVENT_CATEGORIES = ['conference', 'workshop', 'meetup', 'festival', 'concert', 'expo', 'sports', 'other'];
+
+export function countSeatsInLayout(layout) {
+  if (!layout || typeof layout !== 'object' || !Array.isArray(layout.items)) return 0;
+  let total = 0;
+  for (const item of layout.items) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.type === 'chair_row') {
+      const cols = Math.max(1, Math.min(24, Number(item.seatCount) || 8));
+      const rows = Math.max(1, Math.min(12, Number(item.rowCount) || 1));
+      total += cols * rows;
+    } else if (item.type === 'chair') {
+      total += 1;
+    } else if (item.type === 'round_table' || item.type === 'rect_table') {
+      total += Math.max(2, Math.min(12, Number(item.seatCount) || 6));
+    }
+  }
+  return total;
+}

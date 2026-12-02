@@ -1,14 +1,12 @@
 @import 'tailwindcss';
 
-/* Eventure — an operations desk for people who run events.
-   Three token layers: raw stock values, then semantic aliases, then the
-   shadcn/ui variables every component already reads. Re-theme here, never in
-   the components. */
+/* Eventure — original paper stock, ink, cobalt & risograph rose palette
+   paired with tactile Studio layout utilities (.stage-card, .cue-row, .glass-dock). */
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* --- layer 1: stock and ink ------------------------------------------- */
+  /* --- layer 1: original Eventure stock & ink tokens -------------------- */
   --paper: #f2f0e9;
   --paper-raised: #fbfaf6;
   --paper-sunk: #e9e6db;
@@ -132,12 +130,13 @@
   html {
     color-scheme: light;
     -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--font-sans);
-    /* A print-desk grid, almost invisible, so the paper reads as stock. */
+    /* Signature Eventure print-desk grid so the paper reads as tactile stock */
     background-image:
       linear-gradient(to right, rgba(23, 22, 27, 0.028) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(23, 22, 27, 0.028) 1px, transparent 1px);
@@ -160,13 +159,83 @@
 
   ::selection {
     background: var(--cobalt);
-    color: #fff;
+    color: #ffffff;
   }
 }
 
 @layer components {
-  /* The ticket: raised stock, a dashed perforation and punched notches. Used
-     only for things that really are objects — an event, a ticket. */
+  /* Tactile paper-stock stage card: crisp hairline, -2px lift, cobalt border tint */
+  .stage-card,
+  .hover-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(23, 22, 27, 0.04);
+    transition:
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .stage-card:hover,
+  .hover-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in oklab, var(--cobalt) 35%, var(--border));
+    box-shadow:
+      0 12px 28px -18px rgba(23, 22, 27, 0.24),
+      0 2px 6px -2px rgba(43, 63, 224, 0.09);
+  }
+
+  /* Horizontal cue row: left-edge cobalt accent rail + warm paper highlight */
+  .cue-row,
+  .hover-row {
+    position: relative;
+    transition:
+      background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .cue-row::before,
+  .hover-row::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 0;
+    width: 2.5px;
+    border-radius: 0 999px 999px 0;
+    background: var(--cobalt);
+    opacity: 0;
+    transform: scaleY(0.45);
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .cue-row:hover,
+  .cue-row:focus-within,
+  .hover-row:hover,
+  .hover-row:focus-within {
+    background-color: color-mix(in oklab, var(--paper-sunk) 58%, var(--card));
+  }
+
+  .cue-row:hover::before,
+  .cue-row:focus-within::before,
+  .hover-row:hover::before,
+  .hover-row:focus-within::before {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+
+  /* Frosted paper glass dock for Top Command Bar, mobile dock, and Evie Drawer */
+  .glass-dock {
+    background: color-mix(in oklab, var(--paper-raised) 86%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-color: var(--rule);
+  }
+
+  /* Ticket stub: raised paper stock, dashed perforation and punched notches */
   .ticket-stub {
     position: relative;
     background: var(--card);
@@ -200,24 +269,25 @@
     clip-path: inset(0 50% 0 0);
   }
 
-  /* Hairline rule that carries page structure instead of a shadow. */
   .hairline {
     border-top: 1px solid var(--border);
   }
 
   .num {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-feature-settings: 'tnum';
   }
 
   .label-xs {
+    font-family: var(--font-mono);
     font-size: 0.6875rem;
     letter-spacing: 0.04em;
     color: var(--ink-faint);
   }
 
   .reveal {
-    animation: reveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: reveal 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .pulse-dot {
@@ -237,6 +307,74 @@
     border: 1px solid var(--rose);
     opacity: 0.6;
     animation: pulse-ring 2s ease-out infinite;
+  }
+
+  /* Calm cobalt/press pulse dot for active studio status */
+  .pulse-dot-teal {
+    position: relative;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--press);
+  }
+
+  .pulse-dot-teal::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    border: 1px solid var(--press);
+    opacity: 0.55;
+    animation: pulse-ring 2.2s ease-out infinite;
+  }
+
+  .hover-pill {
+    transition:
+      background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .hover-pill:hover {
+    border-color: color-mix(in oklab, var(--cobalt) 38%, var(--border));
+    filter: brightness(0.99);
+  }
+
+  .progress-sheen {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .progress-sheen::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+    transform: translateX(-120%);
+    pointer-events: none;
+  }
+
+  .group:hover .progress-sheen::after,
+  .progress-sheen:hover::after {
+    animation: sheen-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .animate-mascot-float {
+    animation: mascot-float 3.2s ease-in-out infinite;
+  }
+
+  .animate-mascot-think {
+    animation: mascot-think 1.5s ease-in-out infinite;
+  }
+
+  .animate-mascot-hop {
+    animation: mascot-hop 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .animate-drawer-in {
+    animation: drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 
@@ -265,13 +403,74 @@
   }
 }
 
+@keyframes sheen-sweep {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(140%);
+  }
+}
+
+@keyframes mascot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes mascot-think {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(3deg);
+  }
+}
+
+@keyframes mascot-hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-5px) scale(1.04);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .stage-card:hover,
+  .hover-card:hover {
+    transform: none;
   }
 }
 
@@ -282,7 +481,6 @@
   body {
     background: #fff;
   }
-  /* Only the ticket itself goes to paper. */
   body * {
     visibility: hidden;
   }

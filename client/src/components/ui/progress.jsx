@@ -14,7 +14,7 @@ function Progress({ className, value = 0, max = 100, tone = 'primary', ...props 
     >
       <div
         className={cn(
-          'h-full rounded-full transition-[width] duration-500',
+          'progress-sheen h-full rounded-full transition-[width] duration-500',
           tone === 'rose' && 'bg-rose',
           tone === 'press' && 'bg-press',
           tone === 'apricot' && 'bg-apricot',

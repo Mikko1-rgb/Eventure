@@ -135,10 +135,16 @@ async function recordAttendance({ registration, action, method, userId }) {
     method,
     attendeeName: registration.attendee_name,
     ticketType: registration.ticket_type,
+    seatLabel: registration.seat_label ?? null,
     at: new Date().toISOString(),
   });
 
-  return { action, attendeeName: registration.attendee_name, ticketType: registration.ticket_type };
+  return {
+    action,
+    attendeeName: registration.attendee_name,
+    ticketType: registration.ticket_type,
+    seatLabel: registration.seat_label ?? null,
+  };
 }
 
 // A single scan decides what to do: first scan checks someone in, the next one
@@ -168,6 +174,7 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
       action: 'already_in',
       attendeeName: registration.attendee_name,
       ticketType: registration.ticket_type,
+      seatLabel: registration.seat_label ?? null,
       eventTitle: registration.event_title,
     });
   }

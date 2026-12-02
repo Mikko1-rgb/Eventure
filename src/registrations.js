@@ -1,6 +1,7 @@
 import { query, withTransaction } from './db.js';
 import { httpError, ticketCode } from './lib.js';
 import { notify, notifyOrganizers, broadcastAnalytics } from './notify.js';
+import { publish, publishSeatUpdate } from './realtime.js';
 import { deliverTicketEmail } from './mail.js';
 
 // Capacity is enforced inside a transaction so two people clicking "register"
@@ -13,13 +14,17 @@ export async function createRegistration({
   company = null,
   ticketType = 'general',
   status = null,
+  seatId = null,
+  seatLabel = null,
   silent = false,
 }) {
   const attendeeEmail = String(email).trim().toLowerCase();
+  const cleanSeatId = seatId ? String(seatId).trim().slice(0, 80) : null;
+  const cleanSeatLabel = cleanSeatId ? String(seatLabel ?? seatId).trim().slice(0, 120) : null;
 
   const result = await withTransaction(async (client) => {
     const { rows: eventRows } = await client.query(
-      'select id, title, capacity, status, starts_at from events where id = $1 for update',
+      'select id, slug, title, capacity, status, starts_at from events where id = $1 for update',
       [eventId],
     );
     const event = eventRows[0];
@@ -39,19 +44,49 @@ export async function createRegistration({
     );
     const full = counts[0].taken >= event.capacity;
     const resolvedStatus = status ?? (full ? 'waitlisted' : 'confirmed');
+    const assignedSeatId = resolvedStatus === 'waitlisted' ? null : cleanSeatId;
+    const assignedSeatLabel = resolvedStatus === 'waitlisted' ? null : cleanSeatLabel;
+
+    if (assignedSeatId) {
+      const { rows: seatTaken } = await client.query(
+        `select 1 from registrations
+          where event_id = $1 and seat_id = $2 and status in ('confirmed', 'pending')`,
+        [eventId, assignedSeatId],
+      );
+      if (seatTaken.length > 0) {
+        throw httpError(409, 'That seat was just taken — please pick another seat.');
+      }
+    }
 
     let inserted = null;
     for (let attempt = 0; attempt < 4 && !inserted; attempt += 1) {
+      await client.query('SAVEPOINT reg_insert');
       try {
         const { rows } = await client.query(
           `insert into registrations
-             (event_id, user_id, attendee_name, attendee_email, company, ticket_type, status, ticket_code)
-           values ($1, $2, $3, $4, $5, $6, $7, $8)
+             (event_id, user_id, attendee_name, attendee_email, company, ticket_type, status, ticket_code, seat_id, seat_label)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            returning *`,
-          [eventId, userId, String(name).trim(), attendeeEmail, company, ticketType, resolvedStatus, ticketCode()],
+          [
+            eventId,
+            userId,
+            String(name).trim(),
+            attendeeEmail,
+            company,
+            ticketType,
+            resolvedStatus,
+            ticketCode(),
+            assignedSeatId,
+            assignedSeatLabel,
+          ],
         );
+        await client.query('RELEASE SAVEPOINT reg_insert');
         inserted = rows[0];
       } catch (err) {
+        await client.query('ROLLBACK TO SAVEPOINT reg_insert');
+        if (err.code === '23505' && /seat/i.test(String(err.constraint ?? err.message))) {
+          throw httpError(409, 'That seat was just taken — please pick another seat.');
+        }
         if (err.code !== '23505') throw err;
       }
     }
@@ -78,9 +113,22 @@ export async function createRegistration({
     await notifyOrganizers({
       eventId,
       title: `New registration: ${result.registration.attendee_name}`,
-      body: `${result.event.title} · ${result.registration.ticket_type} · ${result.registration.status}`,
+      body: `${result.event.title} · ${result.registration.ticket_type} · ${result.registration.status}${result.registration.seat_label ? ` · ${result.registration.seat_label}` : ''}`,
       kind: 'info',
     });
+    if (result.registration.seat_id) {
+      publish('seat_booked', {
+        eventId,
+        slug: result.event.slug,
+        seatId: result.registration.seat_id,
+        seatLabel: result.registration.seat_label,
+        action: 'booked',
+      });
+      publishSeatUpdate(result.event.slug, {
+        seatId: result.registration.seat_id,
+        action: 'booked',
+      });
+    }
     await broadcastAnalytics();
   }
 
@@ -88,10 +136,10 @@ export async function createRegistration({
 }
 
 async function releaseRegistration(registrationId, remove) {
-  return withTransaction(async (client) => {
+  const outcome = await withTransaction(async (client) => {
     const { rows: lookupRows } = await client.query('select event_id from registrations where id = $1', [registrationId]);
     if (!lookupRows[0]) throw httpError(404, 'Registration not found');
-    await client.query('select id from events where id = $1 for update', [lookupRows[0].event_id]);
+    const { rows: evRows } = await client.query('select id, slug from events where id = $1 for update', [lookupRows[0].event_id]);
 
     const { rows } = await client.query('select * from registrations where id = $1 for update', [registrationId]);
     const registration = rows[0];
@@ -120,12 +168,28 @@ async function releaseRegistration(registrationId, remove) {
       : { rows: [] };
 
     return {
+      slug: evRows[0]?.slug ?? null,
       registration,
       cancelled: remove ? null : { ...registration, status: 'cancelled' },
       removed: remove ? registration : null,
       promoted: promoted[0] ?? null,
     };
   });
+
+  if (outcome.registration?.seat_id) {
+    publish('seat_booked', {
+      eventId: outcome.registration.event_id,
+      slug: outcome.slug,
+      seatId: outcome.registration.seat_id,
+      action: 'released',
+    });
+    publishSeatUpdate(outcome.slug, {
+      seatId: outcome.registration.seat_id,
+      action: 'released',
+    });
+  }
+
+  return outcome;
 }
 
 // Only releasing a seat held by a confirmed or pending registration advances the queue.

@@ -310,6 +310,7 @@ export default function CheckinPanel({ eventId = null }) {
               </p>
               <p className={cn('truncate text-xs', outcome.sub)}>
                 {result.eventTitle} · {result.ticketType}
+                {result.seatLabel ? ` · ${result.seatLabel}` : ''}
               </p>
             </div>
             <button
@@ -355,8 +356,9 @@ export default function CheckinPanel({ eventId = null }) {
               <ScanLine className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{entry.attendeeName}</span>
-                <span className="block text-xs text-muted-foreground capitalize">
-                  {entry.action.replace('_', ' ')} · {entry.method}
+                <span className="block truncate text-xs text-muted-foreground">
+                  <span className="capitalize">{entry.action.replace('_', ' ')}</span> · {entry.method}
+                  {entry.seatLabel ? ` · ${entry.seatLabel}` : ''}
                 </span>
               </span>
               <span className="text-xs text-muted-foreground">{relative(entry.at)}</span>

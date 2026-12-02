@@ -1,6 +1,22 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Copy, Megaphone, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import {
+  Armchair,
+  Box,
+  CircleCheck,
+  Copy,
+  ExternalLink,
+  Maximize2,
+  Megaphone,
+  Minimize2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 import AttendeeTable from '@/components/attendee-table.jsx';
@@ -8,6 +24,7 @@ import BudgetTable from '@/components/budget-table.jsx';
 import CheckinPanel from '@/components/checkin-panel.jsx';
 import EventFormDialog from '@/components/event-form.jsx';
 import { Empty, ErrorNote, PageLoading } from '@/components/shared.jsx';
+import { Venue3DCanvas } from '@/components/venue-3d-canvas.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,8 +43,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { dateLong, dateTime, money, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
+import { cn } from '@/lib/utils';
 
 const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
 
@@ -291,6 +309,7 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
 
 export default function EventDetailPage() {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const isOrganizerAccount = isOrganizer(user);
 
@@ -298,18 +317,80 @@ export default function EventDetailPage() {
   const venues = useApi('/api/venues');
   const attendeeList = useApi(isOrganizerAccount ? `/api/events/${id}/attendees` : null);
 
-  const [tab, setTab] = useState('overview');
+  const initialTab = searchParams.get('tab') || 'overview';
+  const [tab, setTab] = useState(initialTab);
   const [editing, setEditing] = useState(false);
   const [addingSession, setAddingSession] = useState(false);
   const [addingAttendee, setAddingAttendee] = useState(false);
   const [announcing, setAnnouncing] = useState(false);
   const [search, setSearch] = useState('');
 
+  // Organizer Live 3D Seat Map state
+  const seatCanvasRef = useRef(null);
+  const [activeCam, setActiveCam] = useState('iso');
+  const [fullscreenSeats, setFullscreenSeats] = useState(false);
+  const [inspectedSeatId, setInspectedSeatId] = useState(null);
+  const [checkingInSeat, setCheckingInSeat] = useState(false);
+
+  // Sync tab when URL query ?tab=... changes
+  useEffect(() => {
+    const requested = searchParams.get('tab');
+    if (requested && requested !== tab) setTab(requested);
+  }, [searchParams, tab]);
+
+  // Live SSE sync: refresh event detail & seat assignments when a seat is booked or checked in
+  const reloadDetail = detail.reload;
+  const reloadAttendees = attendeeList.reload;
+  useAnalyticsStream({
+    onCheckin: (entry) => {
+      if (!entry?.eventId || entry.eventId === id) {
+        reloadDetail();
+        if (isOrganizerAccount) reloadAttendees();
+      }
+    },
+    onSeatBooked: (evt) => {
+      if (!evt?.eventId || evt.eventId === id) {
+        reloadDetail();
+        if (isOrganizerAccount) reloadAttendees();
+      }
+    },
+  });
+
+  // Lock background scroll in Fullscreen 3D Seat Map
+  useEffect(() => {
+    if (!fullscreenSeats) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => {
+      if (e.key === 'Escape') setFullscreenSeats(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [fullscreenSeats]);
+
   const event = detail.data?.event;
+  const venueLayout = detail.data?.venueLayout ?? null;
+  const totalSeats = detail.data?.totalSeats ?? 0;
+  const seatedCount = detail.data?.seatedCount ?? 0;
+  const seatAssignments = useMemo(() => detail.data?.seatAssignments ?? [], [detail.data?.seatAssignments]);
+  const has3DSeats = Boolean(venueLayout && totalSeats > 0);
+
   const sessions = detail.data?.sessions ?? [];
   const budget = detail.data?.budget ?? [];
   const attendance = detail.data?.attendance ?? [];
   const attendees = attendeeList.data?.attendees ?? [];
+
+  const inspectedAssignment = useMemo(
+    () => (inspectedSeatId ? seatAssignments.find((a) => a.seatId === inspectedSeatId) ?? null : null),
+    [inspectedSeatId, seatAssignments],
+  );
+  const checkedInSeatedCount = useMemo(
+    () => seatAssignments.filter((a) => a.status === 'checked_in' || a.checkedInAt).length,
+    [seatAssignments],
+  );
 
   const filteredAttendees = useMemo(() => {
     const all = attendeeList.data?.attendees ?? [];
@@ -319,7 +400,8 @@ export default function EventDetailPage() {
       (person) =>
         person.attendee_name.toLowerCase().includes(term) ||
         person.attendee_email.toLowerCase().includes(term) ||
-        person.ticket_code.toLowerCase().includes(term),
+        person.ticket_code.toLowerCase().includes(term) ||
+        (person.seat_label && person.seat_label.toLowerCase().includes(term)),
     );
   }, [attendeeList.data, search]);
 
@@ -333,6 +415,35 @@ export default function EventDetailPage() {
     }
     return groups;
   }, [detail.data]);
+
+  function switchTab(nextTab) {
+    setTab(nextTab);
+    if (nextTab === 'overview') setSearchParams({}, { replace: true });
+    else setSearchParams({ tab: nextTab }, { replace: true });
+  }
+
+  function setSeatCamera(preset) {
+    setActiveCam(preset);
+    seatCanvasRef.current?.setCameraPreset(preset);
+  }
+
+  async function checkInAssignedSeat(assignment) {
+    if (!assignment?.ticketCode) return;
+    setCheckingInSeat(true);
+    try {
+      await api('/api/registrations/scan', {
+        method: 'POST',
+        body: { code: assignment.ticketCode, method: 'manual', mode: 'entry', eventId: id },
+      });
+      toast.success(`Checked in ${assignment.attendeeName} (${assignment.seatLabel})`);
+      detail.reload();
+      attendeeList.reload();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setCheckingInSeat(false);
+    }
+  }
 
   async function setStatus(status) {
     try {
@@ -359,6 +470,8 @@ export default function EventDetailPage() {
   if (!event) return null;
 
   const fill = event.capacity > 0 ? Math.round((event.registered / event.capacity) * 100) : 0;
+  const seatedPct = totalSeats > 0 ? Math.round((seatedCount / totalSeats) * 100) : 0;
+  const openSeats = Math.max(0, totalSeats - seatedCount);
   const inviteUrl = `${window.location.origin}/invite/${encodeURIComponent(event.slug)}`;
 
   async function copyInviteLink() {
@@ -369,6 +482,217 @@ export default function EventDetailPage() {
       toast.error('Could not copy the link. Select and copy it from the field.');
     }
   }
+
+  const seatMapPanel = has3DSeats && (
+    <section
+      className={cn(
+        fullscreenSeats
+          ? 'fixed inset-0 z-[100] flex h-dvh w-screen flex-col bg-paper'
+          : 'overflow-hidden rounded-2xl border border-border bg-card shadow-xs',
+      )}
+    >
+      {/* Top Live Telemetry Strip */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+            <span className="pulse-dot-teal" aria-hidden />
+            <span className="num">
+              {seatedCount} / {totalSeats} Seats Picked ({seatedPct}%)
+            </span>
+          </span>
+          <span className="hidden text-border sm:inline" aria-hidden>
+            |
+          </span>
+          <span className="num font-medium text-press">{checkedInSeatedCount} Checked-In</span>
+          <span className="hidden text-border sm:inline" aria-hidden>
+            |
+          </span>
+          <span className="num text-muted-foreground">{openSeats} Open Seats</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-full border border-border bg-paper-sunk/50 p-0.5">
+            {[
+              { id: 'iso', label: '3D' },
+              { id: 'top', label: 'Top-Down' },
+              { id: 'stage', label: 'Stage View' },
+            ].map((cam) => (
+              <button
+                key={cam.id}
+                type="button"
+                onClick={() => setSeatCamera(cam.id)}
+                className={cn(
+                  'rounded-full px-2.5 py-1 text-[11px] transition-colors',
+                  activeCam === cam.id
+                    ? 'bg-cobalt font-medium text-white'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {cam.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setSeatCamera('iso')}
+              className="rounded-full p-1 text-muted-foreground hover:text-foreground"
+              aria-label="Reset camera"
+              title="Reset camera"
+            >
+              <RotateCcw className="size-3" />
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2.5 text-[11px]"
+            onClick={() => setFullscreenSeats((v) => !v)}
+          >
+            {fullscreenSeats ? (
+              <>
+                <Minimize2 className="size-3" /> Exit Fullscreen
+              </>
+            ) : (
+              <>
+                <Maximize2 className="size-3" /> Fullscreen
+              </>
+            )}
+          </Button>
+        </div>
+      </header>
+
+      {/* Color Legend Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper-sunk/40 px-4 py-2 text-[11px] sm:px-5">
+        <div className="flex flex-wrap items-center gap-3.5">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-press" /> Checked-In
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-cobalt" /> Booked
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full border border-foreground/30 bg-[#e3dfd3]" /> Available Standard
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full border border-apricot/60 bg-[#f2d4b3]" /> Available VIP
+          </span>
+        </div>
+        <span className="text-muted-foreground">Click any occupied chair to inspect pass or check in</span>
+      </div>
+
+      {/* 3D Canvas + Fixed-Corner Interactive Organizer Seat Inspector */}
+      <div className={cn('relative w-full bg-paper', fullscreenSeats ? 'min-h-0 flex-1' : 'h-[470px] sm:h-[520px]')}>
+        <Venue3DCanvas
+          ref={seatCanvasRef}
+          mode="organizer"
+          layout={venueLayout}
+          seatAssignments={seatAssignments}
+          selectedSeatId={inspectedSeatId}
+          onSeatSelect={(seat) => {
+            if (!seat) {
+              setInspectedSeatId(null);
+              return;
+            }
+            setInspectedSeatId((prev) => (prev === seat.seatId ? null : seat.seatId));
+          }}
+        />
+
+        {/* Fixed-position Floating Pass Card (0px layout shift) */}
+        {inspectedSeatId && (
+          <div className="glass-dock absolute top-3 right-3 z-20 w-72 rounded-xl border border-rule-strong bg-card/95 p-4 text-xs shadow-md backdrop-blur-md">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Armchair className="size-3.5 text-cobalt" />
+                <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  Seat Inspector
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedSeatId(null)}
+                className="rounded p-0.5 text-muted-foreground hover:bg-paper-sunk hover:text-foreground"
+                aria-label="Close seat inspector"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+
+            {inspectedAssignment ? (
+              <div className="mt-2.5 grid gap-2.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-semibold text-foreground">
+                      {inspectedAssignment.attendeeName}
+                    </span>
+                    <Badge
+                      variant={
+                        inspectedAssignment.status === 'checked_in' || inspectedAssignment.checkedInAt
+                          ? 'press'
+                          : 'primary'
+                      }
+                      className="text-[10px]"
+                    >
+                      {inspectedAssignment.status === 'checked_in' || inspectedAssignment.checkedInAt
+                        ? 'Checked in'
+                        : 'Booked'}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {inspectedAssignment.attendeeEmail}
+                  </p>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-paper-sunk/40 p-2.5 text-[11px]">
+                  <div>
+                    <dt className="text-muted-foreground">Seat</dt>
+                    <dd className="mt-0.5 font-semibold text-foreground">{inspectedAssignment.seatLabel}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Ticket</dt>
+                    <dd className="num mt-0.5 font-mono font-medium text-foreground">
+                      {inspectedAssignment.ticketCode}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  {inspectedAssignment.status !== 'checked_in' && !inspectedAssignment.checkedInAt ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 flex-1 text-xs"
+                      disabled={checkingInSeat}
+                      onClick={() => checkInAssignedSeat(inspectedAssignment)}
+                    >
+                      <CircleCheck className="size-3.5" />
+                      {checkingInSeat ? 'Checking in…' : 'Check In Now'}
+                    </Button>
+                  ) : (
+                    <span className="inline-flex flex-1 items-center gap-1 text-[11px] font-medium text-press">
+                      <CircleCheck className="size-3.5" /> Already checked in
+                    </span>
+                  )}
+                  <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-xs">
+                    <Link to={`/app/tickets/${inspectedAssignment.registrationId}`}>
+                      Pass <ExternalLink className="size-3" />
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2.5">
+                <p className="font-medium text-foreground">Open Seat</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  This chair is currently unclaimed and available on the public invite link.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div className="reveal">
@@ -387,6 +711,11 @@ export default function EventDetailPage() {
             <Badge variant="outline" className="capitalize">
               {event.category}
             </Badge>
+            {has3DSeats && (
+              <Badge variant="primary" className="num gap-1">
+                <Armchair className="size-3" /> {seatedCount}/{totalSeats} 3D seats
+              </Badge>
+            )}
             {event.status === 'live' && <span className="pulse-dot" aria-label="happening now" />}
           </div>
           <h1 className="mt-2 text-[clamp(1.7rem,3.4vw,2.4rem)] leading-[1.05]">{event.title}</h1>
@@ -397,29 +726,32 @@ export default function EventDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <>
-            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-              <Pencil /> Edit
+          {has3DSeats && (
+            <Button variant="outline" size="sm" onClick={() => switchTab('seats')}>
+              <Box className="size-3.5 text-cobalt" /> Live 3D Seats
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
-              <Megaphone /> Message attendees
+          )}
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+            <Pencil /> Edit
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
+            <Megaphone /> Message attendees
+          </Button>
+          {event.status === 'draft' && (
+            <Button size="sm" onClick={() => setStatus('published')}>
+              Publish
             </Button>
-            {event.status === 'draft' && (
-              <Button size="sm" onClick={() => setStatus('published')}>
-                Publish
-              </Button>
-            )}
-            {event.status === 'published' && (
-              <Button size="sm" onClick={() => setStatus('live')}>
-                Start the event
-              </Button>
-            )}
-            {event.status === 'live' && (
-              <Button size="sm" onClick={() => setStatus('completed')}>
-                Close the event
-              </Button>
-            )}
-          </>
+          )}
+          {event.status === 'published' && (
+            <Button size="sm" onClick={() => setStatus('live')}>
+              Start the event
+            </Button>
+          )}
+          {event.status === 'live' && (
+            <Button size="sm" onClick={() => setStatus('completed')}>
+              Close the event
+            </Button>
+          )}
         </div>
       </div>
 
@@ -427,20 +759,42 @@ export default function EventDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold">Invitation link</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Anyone with this link can view the event and RSVP without an account.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Anyone with this link can view the event{has3DSeats ? ', pick their 3D seat,' : ''} and RSVP without an
+              account.
+            </p>
           </div>
-          <Button size="sm" variant="outline" onClick={copyInviteLink}>
-            <Copy /> Copy link
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button asChild size="sm" variant="ghost">
+              <a href={inviteUrl} target="_blank" rel="noreferrer">
+                Preview <ExternalLink className="size-3.5" />
+              </a>
+            </Button>
+            <Button size="sm" variant="outline" onClick={copyInviteLink}>
+              <Copy /> Copy link
+            </Button>
+          </div>
         </div>
-        <Input className="mt-3" aria-label="Event invitation link" readOnly value={inviteUrl} onFocus={(event) => event.target.select()} />
+        <Input
+          className="mt-3"
+          aria-label="Event invitation link"
+          readOnly
+          value={inviteUrl}
+          onFocus={(evt) => evt.target.select()}
+        />
       </section>
 
       <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
         {[
           ['Registered', `${event.registered}/${event.capacity}`, `${fill}% full`],
-          ['Checked in', event.checked_in, `${event.registered ? Math.round((event.checked_in / event.registered) * 100) : 0}% turnout`],
-          ['Waitlist', event.waitlisted, event.waitlisted ? 'seats open on cancellation' : 'no queue'],
+          [
+            'Checked in',
+            event.checked_in,
+            `${event.registered ? Math.round((event.checked_in / event.registered) * 100) : 0}% turnout`,
+          ],
+          has3DSeats
+            ? ['3D Seats Picked', `${seatedCount}/${totalSeats}`, `${seatedPct}% seated · ${openSeats} open`]
+            : ['Waitlist', event.waitlisted, event.waitlisted ? 'seats open on cancellation' : 'no queue'],
           [
             'Budget',
             money(event.budget_actual),
@@ -457,9 +811,17 @@ export default function EventDetailPage() {
         ))}
       </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="mt-7">
+      <Tabs value={tab} onValueChange={switchTab} className="mt-7">
         <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          {has3DSeats && (
+            <TabsTrigger value="seats" className="gap-1.5">
+              <Box className="size-3.5 text-cobalt" /> 3D Seat Map
+              <span className="num rounded-full bg-cobalt/12 px-1.5 py-0.5 text-[10px] font-semibold text-cobalt">
+                {seatedCount}/{totalSeats}
+              </span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
           {isOrganizerAccount && <TabsTrigger value="attendees">Attendees</TabsTrigger>}
           <TabsTrigger value="budget">Budget</TabsTrigger>
@@ -515,6 +877,12 @@ export default function EventDetailPage() {
             </section>
           </div>
         </TabsContent>
+
+        {has3DSeats && (
+          <TabsContent value="seats" className="mt-5">
+            {!fullscreenSeats && seatMapPanel}
+          </TabsContent>
+        )}
 
         <TabsContent value="schedule" className="mt-5">
           <div className="rounded-lg border bg-card">
@@ -586,7 +954,7 @@ export default function EventDetailPage() {
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, email or ticket code"
+                placeholder="Search name, email, seat or ticket code"
                 className="max-w-xs"
                 aria-label="Search attendees"
               />
@@ -626,6 +994,9 @@ export default function EventDetailPage() {
           </TabsContent>
         )}
       </Tabs>
+
+      {/* Fullscreen Organizer 3D Seat Map Portal */}
+      {fullscreenSeats && seatMapPanel ? createPortal(seatMapPanel, document.body) : null}
 
       <EventFormDialog
         open={editing}

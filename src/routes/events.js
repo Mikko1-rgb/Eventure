@@ -2,7 +2,16 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { query } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
-import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES, BUDGET_CATEGORIES } from '../lib.js';
+import {
+  httpError,
+  requireFields,
+  parseDate,
+  slugify,
+  toInt,
+  countSeatsInLayout,
+  EVENT_STATUSES,
+  BUDGET_CATEGORIES,
+} from '../lib.js';
 import { broadcastAnalytics, notify } from '../notify.js';
 import { deliverTicketEmail } from '../mail.js';
 import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistPromotion } from '../registrations.js';
@@ -11,12 +20,15 @@ const router = Router();
 
 const EVENT_COLUMNS = `
   e.*,
-  v.name as venue_name, v.city as venue_city, v.capacity as venue_capacity,
+  v.name as venue_name, v.city as venue_city, v.capacity as venue_capacity, v.layout_config as venue_layout,
   (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
   (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
   (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
+  (select count(*) from registrations r where r.event_id = e.id and r.status = 'cancelled')::int as cancelled,
+  (select count(*) from registrations r where r.event_id = e.id and r.seat_id is not null and r.status in ('confirmed', 'pending'))::int as seated_count,
   (select coalesce(sum(b.planned_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_planned,
-  (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual
+  (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual,
+  (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id and b.paid)::int as budget_paid
 `;
 
 router.get('/', requireUser(), async (req, res) => {
@@ -53,7 +65,13 @@ router.get('/', requireUser(), async (req, res) => {
     order by e.starts_at desc
   `;
   const { rows } = await query(sql, params);
-  res.json({ events: rows });
+  res.json({
+    events: rows.map((row) => ({
+      ...row,
+      totalSeats: countSeatsInLayout(row.venue_layout),
+      seatedCount: row.seated_count ?? 0,
+    })),
+  });
 });
 
 router.get('/:id', requireUser(), async (req, res) => {
@@ -65,7 +83,8 @@ router.get('/:id', requireUser(), async (req, res) => {
   if (!event) throw httpError(404, 'Event not found');
   if (event.status === 'draft' && !isOrganizerRole(req.user.role)) throw httpError(404, 'Event not found');
 
-  const [sessions, budget, mine, attendance] = await Promise.all([
+  const organizer = isOrganizerRole(req.user.role);
+  const [sessions, budget, mine, attendance, seats] = await Promise.all([
     query('select * from event_sessions where event_id = $1 order by starts_at', [event.id]),
     query('select * from budget_items where event_id = $1 order by created_at', [event.id]),
     query(
@@ -74,10 +93,41 @@ router.get('/:id', requireUser(), async (req, res) => {
       [event.id, req.user.id],
     ),
     attendanceFor(event.id),
+    organizer
+      ? query(
+          `select id, seat_id, seat_label, attendee_name, attendee_email, ticket_code, ticket_type, status, checked_in_at
+             from registrations
+            where event_id = $1 and seat_id is not null and status in ('confirmed', 'pending')
+            order by created_at asc`,
+          [event.id],
+        )
+      : Promise.resolve({ rows: [] }),
   ]);
 
+  const totalSeats = countSeatsInLayout(event.venue_layout);
+  const seatAssignments = seats.rows.map((r) => ({
+    seatId: r.seat_id,
+    seatLabel: r.seat_label || r.seat_id,
+    registrationId: r.id,
+    attendeeName: r.attendee_name,
+    attendeeEmail: r.attendee_email,
+    ticketCode: r.ticket_code,
+    ticketType: r.ticket_type,
+    status: r.checked_in_at ? 'checked_in' : r.status,
+    checkedInAt: r.checked_in_at ?? null,
+  }));
+  const seatedCount = event.seated_count ?? seatAssignments.length;
+
   res.json({
-    event,
+    event: {
+      ...event,
+      totalSeats,
+      seatedCount,
+    },
+    venueLayout: event.venue_layout ?? null,
+    totalSeats,
+    seatedCount,
+    seatAssignments,
     sessions: sessions.rows,
     budget: budget.rows,
     myRegistration: mine.rows[0] ?? null,

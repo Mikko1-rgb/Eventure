@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, Box, Link2, Plus, ScanLine, Search } from 'lucide-react';
+import { toast } from 'sonner';
 
 import EventFormDialog from '@/components/event-form.jsx';
 import { Empty, ErrorNote, EventTicket, PageHeader, PageLoading } from '@/components/shared.jsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -41,6 +42,21 @@ export default function EventsPage() {
   const venues = useApi('/api/venues');
   const events = list.data?.events ?? [];
 
+  const reloadList = list.reload;
+  useAnalyticsStream({
+    onSeatBooked: () => reloadList(),
+  });
+
+  async function copyInvite(event) {
+    const url = `${window.location.origin}/invite/${encodeURIComponent(event.slug)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(`Invite link copied for ${event.title}`);
+    } catch {
+      toast.error('Could not copy the invite link');
+    }
+  }
+
   return (
     <div className="reveal">
       <PageHeader
@@ -51,8 +67,8 @@ export default function EventsPage() {
         meta={<span>{events.length} event{events.length === 1 ? '' : 's'}</span>}
       >
         {isOrganizerAccount && (
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> New event
+          <Button size="sm" className="group" onClick={() => setCreating(true)}>
+            <Plus className="transition-transform duration-200 group-hover:rotate-90" /> New event
           </Button>
         )}
       </PageHeader>
@@ -76,10 +92,10 @@ export default function EventsPage() {
               type="button"
               onClick={() => setStatus(value)}
               className={cn(
-                'rounded-full border px-3 py-1.5 text-xs transition-colors',
+                'hover-pill rounded-full border px-3 py-1.5 text-xs',
                 status === value
-                  ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt'
-                  : 'border-border text-muted-foreground hover:bg-accent',
+                  ? 'border-cobalt/35 bg-cobalt/10 font-medium text-cobalt'
+                  : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
               {label}
@@ -111,8 +127,43 @@ export default function EventsPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {events.map((event) => (
-            <EventTicket key={event.id} event={event} href={`/app/events/${event.id}`}>
-            </EventTicket>
+            <EventTicket
+              key={event.id}
+              event={event}
+              href={`/app/events/${event.id}`}
+              actions={
+                <>
+                  {(event.totalSeats ?? 0) > 0 && (
+                    <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs text-cobalt" title="Open Live 3D Seat Map">
+                      <Link to={`/app/events/${event.id}?tab=seats`} aria-label={`Live 3D Seats for ${event.title}`}>
+                        <Box className="size-3.5" /> 3D
+                      </Link>
+                    </Button>
+                  )}
+                  <Button asChild variant="ghost" size="icon" className="size-7" title="Open door desk">
+                    <Link to="/app/desk" aria-label={`Door desk for ${event.title}`}>
+                      <ScanLine className="size-3.5" />
+                    </Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    title="Copy public invite link"
+                    aria-label={`Copy invite link for ${event.title}`}
+                    onClick={() => copyInvite(event)}
+                  >
+                    <Link2 className="size-3.5" />
+                  </Button>
+                  <Button asChild variant="outline" size="sm" className="h-7 px-2.5 text-xs">
+                    <Link to={`/app/events/${event.id}`}>
+                      Open <ArrowRight className="size-3" />
+                    </Link>
+                  </Button>
+                </>
+              }
+            />
           ))}
         </div>
       )}

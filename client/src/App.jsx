@@ -5,6 +5,7 @@ import { PageLoading } from './components/shared.jsx';
 import { isOrganizer, useAuth } from './lib/session.jsx';
 import AssistantPage from './pages/assistant.jsx';
 import AttendeesPage from './pages/attendees.jsx';
+import DashboardPage from './pages/dashboard.jsx';
 import DeskPage from './pages/desk.jsx';
 import EventDetailPage from './pages/event-detail.jsx';
 import EventsPage from './pages/events.jsx';
@@ -35,7 +36,7 @@ function RequireAuth({ children }) {
   const location = useLocation();
 
   if (user === undefined) return <Boot />;
-  if (!user) return <Navigate to={`/?next=${encodeURIComponent(location.pathname)}`} replace />;
+  if (!user) return <Navigate to={`/sign-in?next=${encodeURIComponent(location.pathname)}`} replace />;
   return children;
 }
 
@@ -54,7 +55,8 @@ function RequireAdmin({ children }) {
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<SignInPage />} />
+      <Route path="/" element={<HomePage />} />
+      <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/invite/:slug" element={<PublicEventPage />} />
 
       <Route
@@ -65,7 +67,8 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<HomePage />} />
+        <Route index element={<DashboardPage />} />
+        <Route path="dashboard" element={<DashboardPage />} />
         <Route path="events" element={<EventsPage />} />
         <Route path="events/:id" element={<EventDetailPage />} />
         <Route path="venues" element={<RequireOrganizer><VenuesPage /></RequireOrganizer>} />

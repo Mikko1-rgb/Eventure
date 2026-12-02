@@ -93,31 +93,34 @@ export default function DashboardPage() {
           </>
         }
       >
-        <Button asChild variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm" className="group hover-pill">
           <Link to="/app/desk">
-            <ScanLine /> Open door desk
+            <ScanLine className="transition-transform duration-200 group-hover:scale-105" /> Open door desk
           </Link>
         </Button>
-        <Button asChild size="sm">
+        <Button asChild size="sm" className="group">
           <Link to="/app/events">
-            <Plus /> New event
+            <Plus className="transition-transform duration-200 group-hover:scale-105" /> New event
           </Link>
         </Button>
       </PageHeader>
 
       {live && (
-        <div className="mb-6 flex flex-wrap items-center gap-x-7 gap-y-3 overflow-hidden rounded-lg bg-rail px-5 py-4 text-sidebar-foreground">
+        <div className="group hover-card mb-6 flex flex-wrap items-center gap-x-7 gap-y-3 overflow-hidden rounded-lg border border-rail-rule bg-rail px-5 py-4 text-sidebar-foreground">
           <span className="flex items-center gap-2 text-[11px] tracking-[0.1em] text-sidebar-foreground/55">
             <span className="pulse-dot" /> LIVE NOW
           </span>
-          <Link to={`/app/events/${live.id}`} className="font-display text-lg font-semibold hover:text-rose">
+          <Link to={`/app/events/${live.id}`} className="font-display text-lg font-semibold transition-colors hover:text-rose">
             {live.title}
           </Link>
           <div className="flex items-baseline gap-1.5">
             <span className="num font-display text-2xl leading-none font-semibold">{live.checked_in}</span>
             <span className="text-xs text-sidebar-foreground/50">checked in of {live.registered}</span>
           </div>
-          <div className="hidden max-w-40 flex-1 sm:block">
+          <div
+            className="hidden max-w-40 flex-1 sm:block"
+            title={`${live.checked_in} checked in of ${live.registered} registered (${live.registered ? Math.round((live.checked_in / live.registered) * 100) : 0}%)`}
+          >
             <Progress
               value={live.checked_in}
               max={Math.max(live.registered, 1)}
@@ -125,9 +128,10 @@ export default function DashboardPage() {
               className="bg-sidebar-accent"
             />
           </div>
-          <Button asChild size="sm" variant="secondary" className="ml-auto">
+          <Button asChild size="sm" variant="secondary" className="group/cta ml-auto">
             <Link to="/app/desk">
-              Scan a ticket <ArrowRight />
+              Scan a ticket
+              <ArrowRight className="transition-transform duration-180 group-hover/cta:translate-x-0.5" />
             </Link>
           </Button>
         </div>
@@ -139,16 +143,28 @@ export default function DashboardPage() {
             label: 'Registrations',
             value: compact(totals.registrations),
             note: `${totals.waitlisted} waiting for a seat`,
+            icon: Users,
+            tone: 'primary',
+            href: '/app/attendees',
+            tooltip: `${totals.registrations.toLocaleString()} active registrations (${totals.waitlisted} waitlisted)`,
           },
           {
             label: 'Checked in',
             value: compact(totals.checked_in),
             note: `${totals.checkinRate}% of everyone registered`,
+            icon: ScanLine,
+            tone: 'press',
+            href: '/app/desk',
+            tooltip: `${totals.checked_in.toLocaleString()} of ${totals.registrations.toLocaleString()} checked in (${totals.checkinRate}% turnout)`,
           },
           {
             label: 'Live and published',
             value: compact(totals.published),
             note: `${totals.events} events in total`,
+            icon: CalendarDays,
+            tone: 'rose',
+            href: '/app/events',
+            tooltip: `${totals.published} live or published out of ${totals.events} total events`,
           },
           {
             label: 'Budget committed',
@@ -157,6 +173,10 @@ export default function DashboardPage() {
               totals.budgetVariance >= 0
                 ? `${money(totals.budgetVariance)} left of plan`
                 : `${money(Math.abs(totals.budgetVariance))} over plan`,
+            icon: CircleDollarSign,
+            tone: totals.budgetVariance < 0 ? 'rose' : 'apricot',
+            href: '/app/reports',
+            tooltip: `${money(totals.budget_actual)} committed vs ${money(totals.budget_planned)} planned`,
           },
         ]}
       />
@@ -167,7 +187,7 @@ export default function DashboardPage() {
             <h2 className="text-sm font-semibold">Needs your attention</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">The next few things to keep your events on track.</p>
           </div>
-          <Badge variant={actionTotal ? 'apricot' : 'press'}>
+          <Badge variant={actionTotal ? 'apricot' : 'press'} className="hover-pill">
             {actionTotal ? `${actionTotal} open` : 'All clear'}
           </Badge>
         </header>
@@ -184,17 +204,21 @@ export default function DashboardPage() {
                   <li key={`${item.kind}-${item.event_id}`}>
                     <Link
                       to={`/app/events/${item.event_id}${tab}`}
-                      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent"
+                      className="group hover-row flex items-center gap-3 px-4 py-3"
                     >
-                      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-apricot/10 text-apricot">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-apricot/10 text-apricot transition-transform duration-200 group-hover:scale-[1.06]">
                         <Icon className="size-4" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{item.title}</span>
+                        <span className="block truncate text-sm font-medium transition-colors group-hover:text-cobalt">
+                          {item.title}
+                        </span>
                         <span className="block truncate text-xs text-muted-foreground">{actionSummary(item)}</span>
                       </span>
-                      <Badge variant="outline" className="hidden sm:inline-flex">{action.label}</Badge>
-                      <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                      <Badge variant="outline" className="hover-pill hidden sm:inline-flex">
+                        {action.label}
+                      </Badge>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-180 group-hover:translate-x-0.5 group-hover:text-cobalt" />
                     </Link>
                   </li>
                 );
@@ -210,7 +234,7 @@ export default function DashboardPage() {
       </section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.55fr_1fr]">
-        <section className="rounded-lg border bg-card">
+        <section className="rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
           <header className="flex items-center justify-between border-b px-4 py-3">
             <h2 className="text-sm font-semibold">Registrations and check-ins</h2>
             <span className="text-xs text-muted-foreground">Last 14 days</span>
@@ -220,46 +244,55 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <section className="rounded-lg border bg-card">
+        <section className="overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
           <header className="flex items-center justify-between border-b px-4 py-3">
             <h2 className="text-sm font-semibold">At the door</h2>
-            <Badge variant={connected ? 'rose' : 'muted'}>{connected ? 'live' : 'paused'}</Badge>
+            <Badge variant={connected ? 'rose' : 'muted'} className="hover-pill">
+              {connected ? 'live' : 'paused'}
+            </Badge>
           </header>
           <ul className="divide-y">
             {recent.length === 0 && <li className="px-4 py-6 text-sm text-muted-foreground">No scans yet.</li>}
             {recent.map((entry) => (
-              <li key={entry.id} className="flex items-center gap-3 px-4 py-2.5">
-                <span
-                  className={
-                    entry.action === 'check_in'
-                      ? 'grid size-7 shrink-0 place-items-center rounded-full bg-press/10 text-press'
-                      : 'grid size-7 shrink-0 place-items-center rounded-full bg-apricot/12 text-apricot'
-                  }
+              <li key={entry.id}>
+                <Link
+                  to={`/app/events/${entry.event_id}?tab=door`}
+                  className="group hover-row flex items-center gap-3 px-4 py-2.5"
                 >
-                  <ScanLine className="size-3.5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
-                    {entry.attendee_name}
+                  <span
+                    className={
+                      entry.action === 'check_in'
+                        ? 'grid size-7 shrink-0 place-items-center rounded-full bg-press/10 text-press transition-transform duration-200 group-hover:scale-[1.06]'
+                        : 'grid size-7 shrink-0 place-items-center rounded-full bg-apricot/12 text-apricot transition-transform duration-200 group-hover:scale-[1.06]'
+                    }
+                  >
+                    <ScanLine className="size-3.5" />
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {entry.event_title}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium transition-colors group-hover:text-cobalt">
+                      {entry.attendee_name}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {entry.event_title}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">{relative(entry.created_at)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{relative(entry.created_at)}</span>
+                  <ArrowRight className="hover-reveal size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                </Link>
               </li>
             ))}
           </ul>
           <div className="hairline px-4 py-2.5">
-            <Link to="/app/reports" className="flex items-center gap-1.5 text-xs text-cobalt hover:underline">
-              <TrendingUp className="size-3.5" /> See full attendance reports
+            <Link to="/app/reports" className="group inline-flex items-center gap-1.5 text-xs text-cobalt hover:underline">
+              <TrendingUp className="size-3.5 transition-transform duration-180 group-hover:translate-x-0.5" />
+              See full attendance reports
             </Link>
           </div>
         </section>
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-lg border bg-card">
+        <section className="rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
           <header className="border-b px-4 py-3">
             <h2 className="text-sm font-semibold">Registrations by category</h2>
           </header>
@@ -268,27 +301,31 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        <section className="rounded-lg border bg-card">
+        <section className="overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
           <header className="flex items-center justify-between border-b px-4 py-3">
             <h2 className="text-sm font-semibold">Where the money went</h2>
             <span className="num text-xs text-muted-foreground">{money(totals.budget_actual)} committed</span>
           </header>
-          <div className="grid gap-4 px-4 py-4">
+          <div className="divide-y">
             {budgetByEvent.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No budget lines yet.</p>
+              <p className="px-4 py-4 text-sm text-muted-foreground">No budget lines yet.</p>
             ) : (
               budgetByEvent.map((item) => (
-                <div key={item.id}>
-                  <div className="flex items-baseline justify-between text-sm">
-                    <Link to={`/app/events/${item.id}`} className="truncate hover:text-cobalt">
+                <Link
+                  key={item.id}
+                  to={`/app/events/${item.id}?tab=budget`}
+                  className="group hover-row block px-4 py-3"
+                >
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="truncate font-medium transition-colors group-hover:text-cobalt">
                       {item.title}
-                    </Link>
-                    <span className="num text-xs text-muted-foreground">{money(item.actual)}</span>
+                    </span>
+                    <span className="num shrink-0 text-xs text-muted-foreground">{money(item.actual)}</span>
                   </div>
                   <div className="mt-1.5">
                     <BudgetMeter planned={item.planned} actual={item.actual} />
                   </div>
-                </div>
+                </Link>
               ))
             )}
           </div>
@@ -298,8 +335,9 @@ export default function DashboardPage() {
       <section className="mt-8">
         <div className="mb-3 flex items-end justify-between">
           <h2 className="text-lg">Next up</h2>
-          <Link to="/app/events" className="text-xs text-cobalt hover:underline">
+          <Link to="/app/events" className="group inline-flex items-center gap-1 text-xs text-cobalt hover:underline">
             All events
+            <ArrowRight className="size-3 transition-transform duration-180 group-hover:translate-x-0.5" />
           </Link>
         </div>
         {upcoming.length === 0 ? (

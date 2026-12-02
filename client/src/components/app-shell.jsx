@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CalendarDays,
   ChartColumn,
+  ChevronRight,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -14,6 +15,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { AssistantMascot } from '@/components/assistant-mascot.jsx';
+import { PageLoading } from '@/components/shared.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -42,14 +45,17 @@ const ADMIN_NAV = [
 
 export function Wordmark({ compact = false }) {
   return (
-    <Link to="/app" className="flex items-center gap-3">
-      <span className="relative grid size-9 shrink-0 place-items-center rounded-[5px] bg-rose" aria-hidden>
+    <Link to="/app" className="group flex items-center gap-3">
+      <span
+        className="relative grid size-9 shrink-0 place-items-center rounded-[5px] bg-rose transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+        aria-hidden
+      >
         <span className="absolute inset-x-1.5 top-[15px] border-t border-dashed border-rail/70" />
         <span className="absolute inset-y-1.5 left-1/2 border-l border-dashed border-rail/70" />
       </span>
       {!compact && (
         <span className="leading-none">
-          <span className="font-display block text-[1.05rem] font-semibold tracking-tight text-sidebar-foreground">
+          <span className="font-display block text-[1.05rem] font-semibold tracking-tight text-sidebar-foreground transition-colors group-hover:text-white">
             Eventure
           </span>
           <span className="mt-1 block text-[0.65rem] tracking-[0.12em] text-sidebar-foreground/55">
@@ -115,7 +121,7 @@ function NotificationBell() {
           <ul className="max-h-80 overflow-y-auto p-1">
             {state.items.map((item) => (
               <li key={item.id}>
-                <div className="rounded-md px-2 py-2 hover:bg-accent">
+                <div className="hover-row rounded-md px-2.5 py-2">
                   <div className="flex items-start gap-2">
                     <Badge variant={kindTone[item.kind] ?? 'muted'} className="mt-0.5 size-2 shrink-0 rounded-full p-0" />
                     <div className="min-w-0">
@@ -164,10 +170,11 @@ export default function AppShell() {
 
   const linkClasses = ({ isActive }) =>
     cn(
-      'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
+      'group relative flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-all duration-180 ease-out',
+      'before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-r-full before:transition-all before:duration-200',
       isActive
-        ? 'bg-sidebar-accent font-medium text-sidebar-foreground'
-        : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
+        ? 'bg-sidebar-accent font-medium text-sidebar-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] before:bg-rose before:opacity-100 before:shadow-[0_0_10px_rgba(245,64,110,0.55)]'
+        : 'text-sidebar-foreground/65 before:bg-sidebar-foreground/40 before:opacity-0 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground hover:before:opacity-60',
     );
 
   return (
@@ -178,13 +185,39 @@ export default function AppShell() {
         <nav className="mt-8 grid gap-0.5" aria-label="Main">
           {nav.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={linkClasses}>
-              <item.icon className="size-4 shrink-0" />
-              {item.label}
+              <item.icon className="size-4 shrink-0 transition-transform duration-180 group-hover:scale-105" />
+              <span className="flex-1 truncate">{item.label}</span>
+              <ChevronRight
+                className="size-3.5 shrink-0 opacity-0 transition-all duration-180 group-hover:translate-x-0.5 group-hover:opacity-60"
+                aria-hidden
+              />
             </NavLink>
           ))}
         </nav>
 
         <div className="mt-auto grid gap-3">
+          <NavLink
+            to="/app/assistant"
+            className={({ isActive }) =>
+              cn(
+                'group flex items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-all duration-200 ease-out',
+                isActive
+                  ? 'border-rose/40 bg-sidebar-accent text-sidebar-foreground shadow-[0_8px_24px_-16px_rgba(245,64,110,0.55)]'
+                  : 'border-sidebar-border bg-sidebar-accent/45 text-sidebar-foreground/85 hover:-translate-y-0.5 hover:border-sidebar-foreground/25 hover:bg-sidebar-accent',
+              )
+            }
+          >
+            <AssistantMascot size={36} interactive />
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-xs font-semibold text-sidebar-foreground">Ask Evie</span>
+              <span className="block truncate text-[11px] text-sidebar-foreground/55">AI ops companion</span>
+            </span>
+            <ChevronRight
+              className="size-3.5 shrink-0 text-sidebar-foreground/50 transition-transform duration-180 group-hover:translate-x-0.5 group-hover:text-sidebar-foreground"
+              aria-hidden
+            />
+          </NavLink>
+
           <div className="flex items-center gap-2 rounded-md border border-sidebar-border px-2.5 py-2 text-[11px] text-sidebar-foreground/60">
             <span className={cn('size-1.5 rounded-full', isOrganizerAccount ? 'pulse-dot' : 'bg-sidebar-foreground/30')} />
             {isOrganizerAccount ? 'Live data connected' : 'Signed in'}
@@ -215,16 +248,25 @@ export default function AppShell() {
         <Link to="/app" className="font-display text-base font-semibold lg:hidden">
           Eventure
         </Link>
-        <Badge variant="outline" className="hidden sm:inline-flex">
+        <Badge variant="outline" className="hover-pill hidden sm:inline-flex">
           {user?.role === 'admin' ? 'Organizer' : 'Staff'}
         </Badge>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1.5">
+          <Link
+            to="/app/assistant"
+            className="group hover-pill inline-flex items-center gap-1.5 rounded-full border border-border bg-card py-0.5 pr-2.5 pl-1 text-xs font-medium text-foreground shadow-2xs"
+            title="Chat with Evie, your AI operations assistant"
+          >
+            <AssistantMascot size={24} interactive />
+            <span className="hidden sm:inline">Evie</span>
+            <ChevronRight className="size-3 text-muted-foreground transition-transform duration-180 group-hover:translate-x-0.5 group-hover:text-cobalt" />
+          </Link>
           <NotificationBell />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="ml-1 grid size-8 place-items-center rounded-full bg-rail text-xs font-semibold text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="ml-0.5 grid size-8 cursor-pointer place-items-center rounded-full bg-rail text-xs font-semibold text-sidebar-foreground transition-transform duration-180 hover:scale-[1.04] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 aria-label="Account menu"
               >
                 {initials(user?.full_name)}
@@ -251,7 +293,7 @@ export default function AppShell() {
       </header>
 
       <nav
-        className="flex gap-1 overflow-x-auto border-b bg-background/60 px-3 py-2 lg:hidden"
+        className="flex gap-1.5 overflow-x-auto border-b bg-background/60 px-3 py-2 lg:hidden"
         aria-label="Main, compact"
       >
         {nav.map((item) => (
@@ -261,8 +303,8 @@ export default function AppShell() {
             end={item.end}
             className={({ isActive }) =>
               cn(
-                'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs',
-                isActive ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt' : 'border-border text-muted-foreground',
+                'hover-pill flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs',
+                isActive ? 'border-cobalt/35 bg-cobalt/10 font-medium text-cobalt' : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
               )
             }
           >
@@ -273,7 +315,9 @@ export default function AppShell() {
       </nav>
 
       <main className="mx-auto w-full max-w-[1400px] px-4 py-6 lg:px-8 lg:py-8">
-        <Outlet />
+        <Suspense fallback={<PageLoading rows={3} />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

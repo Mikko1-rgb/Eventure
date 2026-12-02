@@ -417,6 +417,72 @@ async function main() {
     [organizer.id, events[2].id, events[3].id, events[5].id],
   );
 
+  // --- seeded attendee event feedback --------------------------------------
+  const demoReviews = [
+    {
+      eventIndex: 0,
+      offset: 0,
+      rating: 5,
+      tags: ['Great Venue', 'Engaging Content', 'Would Attend Again'],
+      comment: 'Picking our exact table in 3D before arriving made check-in effortless. Sound demos in the main hall were crystal clear.',
+    },
+    {
+      eventIndex: 0,
+      offset: 1,
+      rating: 4,
+      tags: ['Smooth Check-In', 'Well Organized'],
+      comment: 'Door QR scan took two seconds and the session pacing stayed right on schedule. Would love one extra Q&A mic on the floor.',
+    },
+    {
+      eventIndex: 2,
+      offset: 0,
+      rating: 5,
+      tags: ['Smooth Check-In', 'Great Venue', 'Would Attend Again'],
+      comment: 'Pier 9 acoustics and lighting were unreal tonight. Zero line at the entrance.',
+    },
+    {
+      eventIndex: 2,
+      offset: 1,
+      rating: 5,
+      tags: ['Great Venue', 'Engaging Content'],
+      comment: 'Loved the front-row VIP sightlines and the quick door pass scan.',
+    },
+    {
+      eventIndex: 4,
+      offset: 0,
+      rating: 5,
+      tags: ['Well Organized', 'Engaging Content', 'Would Attend Again'],
+      comment: 'Tight, honest lightning talks and great conversations afterward. Easily the best studio open house this year.',
+    },
+    {
+      eventIndex: 4,
+      offset: 1,
+      rating: 4,
+      tags: ['Smooth Check-In', 'Great Venue'],
+      comment: 'Warm atmosphere and well-signed rooms. Coffee ran a little low near the closing set, otherwise spotless.',
+    },
+  ];
+
+  for (let idx = 0; idx < demoReviews.length; idx += 1) {
+    const rev = demoReviews[idx];
+    const targetEvent = events[rev.eventIndex];
+    if (!targetEvent) continue;
+    const { rows: regRows } = await query(
+      `select id from registrations
+        where event_id = $1 and status in ('confirmed', 'pending')
+        order by checked_in_at desc nulls last, created_at asc
+        offset $2 limit 1`,
+      [targetEvent.id, rev.offset],
+    );
+    if (!regRows[0]) continue;
+    await query(
+      `insert into event_feedback (event_id, registration_id, rating, tags, comment, created_at, updated_at)
+       values ($1, $2, $3, $4::jsonb, $5, now() - ($6::int * interval '3 hours'), now() - ($6::int * interval '3 hours'))
+       on conflict (registration_id) do nothing`,
+      [targetEvent.id, regRows[0].id, rev.rating, JSON.stringify(rev.tags), rev.comment, idx + 1],
+    );
+  }
+
   const counted = await query('select count(*)::int as count from registrations');
   console.log(`Seeded ${venues.length} venues, ${events.length} events and ${counted.rows[0].count} registrations.`);
   console.log('Sign in as organizer@gather.test / password123 (organizer)');

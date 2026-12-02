@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { query } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
+import { feedbackListForEvent, feedbackSummaryForEvent } from '../feedback.js';
 import {
   httpError,
   requireFields,
@@ -84,7 +85,7 @@ router.get('/:id', requireUser(), async (req, res) => {
   if (event.status === 'draft' && !isOrganizerRole(req.user.role)) throw httpError(404, 'Event not found');
 
   const organizer = isOrganizerRole(req.user.role);
-  const [sessions, budget, mine, attendance, seats] = await Promise.all([
+  const [sessions, budget, mine, attendance, seats, feedbackSummary, feedback] = await Promise.all([
     query('select * from event_sessions where event_id = $1 order by starts_at', [event.id]),
     query('select * from budget_items where event_id = $1 order by created_at', [event.id]),
     query(
@@ -102,6 +103,8 @@ router.get('/:id', requireUser(), async (req, res) => {
           [event.id],
         )
       : Promise.resolve({ rows: [] }),
+    feedbackSummaryForEvent(event.id),
+    organizer ? feedbackListForEvent(event.id) : Promise.resolve([]),
   ]);
 
   const totalSeats = countSeatsInLayout(event.venue_layout);
@@ -128,11 +131,23 @@ router.get('/:id', requireUser(), async (req, res) => {
     totalSeats,
     seatedCount,
     seatAssignments,
+    feedbackSummary,
+    feedback,
     sessions: sessions.rows,
     budget: budget.rows,
     myRegistration: mine.rows[0] ?? null,
     attendance: attendance,
   });
+});
+
+router.get('/:id/feedback', requireUser('admin'), async (req, res) => {
+  const { rows } = await query('select id from events where id = $1', [req.params.id]);
+  if (!rows[0]) throw httpError(404, 'Event not found');
+  const [feedbackSummary, feedback] = await Promise.all([
+    feedbackSummaryForEvent(req.params.id),
+    feedbackListForEvent(req.params.id),
+  ]);
+  res.json({ feedbackSummary, feedback });
 });
 
 router.post('/', requireUser('admin'), async (req, res) => {

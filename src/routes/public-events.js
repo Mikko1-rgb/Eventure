@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { query } from '../db.js';
+import { feedbackSummaryForEvent, upsertFeedback, validateFeedbackInput } from '../feedback.js';
 import { httpError, requireFields } from '../lib.js';
 import { deliverTicketEmail } from '../mail.js';
 import { openPublicSeatStream } from '../realtime.js';
@@ -44,11 +45,14 @@ router.get('/:slug', async (req, res) => {
   const row = rows[0];
   if (!row) throw httpError(404, 'Event invitation not found');
 
-  const { rows: seatRows } = await query(
-    `select seat_id from registrations
-      where event_id = $1 and seat_id is not null and status in ('confirmed', 'pending')`,
-    [row._event_id],
-  );
+  const [{ rows: seatRows }, summary] = await Promise.all([
+    query(
+      `select seat_id from registrations
+        where event_id = $1 and seat_id is not null and status in ('confirmed', 'pending')`,
+      [row._event_id],
+    ),
+    feedbackSummaryForEvent(row._event_id),
+  ]);
   const event = { ...row };
   delete event._event_id;
 
@@ -59,6 +63,77 @@ router.get('/:slug', async (req, res) => {
       registration_open: event.status !== 'completed' && new Date(event.ends_at) >= new Date(),
     },
     takenSeats: seatRows.map((s) => s.seat_id),
+    feedbackSummary: {
+      averageRating: summary.averageRating,
+      count: summary.count,
+    },
+  });
+});
+
+// Verified attendee feedback submission / update using ticket code or registered email.
+router.post('/:slug/feedback', async (req, res) => {
+  const body = req.body ?? {};
+  const { rating, tags, comment } = validateFeedbackInput(body);
+  const ticketCode = String(body.ticketCode ?? '').trim().toUpperCase();
+  const email = String(body.email ?? '').trim().toLowerCase();
+
+  if (!ticketCode && !email) {
+    throw httpError(400, 'Enter your ticket code or registered email to verify your attendance');
+  }
+
+  const { rows: eventRows } = await query(
+    `select id from events where slug = $1 and status <> 'cancelled'`,
+    [req.params.slug],
+  );
+  const event = eventRows[0];
+  if (!event) throw httpError(404, 'Event invitation not found');
+
+  let regQuery;
+  if (ticketCode && email) {
+    regQuery = await query(
+      `select id from registrations
+        where event_id = $1 and status <> 'cancelled'
+          and upper(ticket_code) = $2 and lower(attendee_email) = $3
+        limit 1`,
+      [event.id, ticketCode, email],
+    );
+  } else if (ticketCode) {
+    regQuery = await query(
+      `select id from registrations
+        where event_id = $1 and status <> 'cancelled' and upper(ticket_code) = $2
+        limit 1`,
+      [event.id, ticketCode],
+    );
+  } else {
+    regQuery = await query(
+      `select id from registrations
+        where event_id = $1 and status <> 'cancelled' and lower(attendee_email) = $2
+        limit 1`,
+      [event.id, email],
+    );
+  }
+
+  const registration = regQuery.rows[0];
+  if (!registration) {
+    throw httpError(404, 'No active registration matched that ticket code or email for this event');
+  }
+
+  const saved = await upsertFeedback({
+    eventId: event.id,
+    registrationId: registration.id,
+    rating,
+    tags,
+    comment,
+  });
+  const summary = await feedbackSummaryForEvent(event.id);
+
+  res.status(saved.created ? 201 : 200).json({
+    feedback: saved.feedback,
+    feedbackSummary: {
+      averageRating: summary.averageRating,
+      feedbackCount: summary.count,
+      count: summary.count,
+    },
   });
 });
 

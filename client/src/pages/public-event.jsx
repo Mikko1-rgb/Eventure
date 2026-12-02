@@ -6,15 +6,19 @@ import {
   Box,
   CalendarDays,
   Check,
+  ChevronDown,
   MapPin,
   Maximize2,
+  MessageSquareHeart,
   Minimize2,
   RotateCcw,
+  Star,
   Ticket,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { FeedbackComposer, StarRatingDisplay } from '@/components/feedback-form.jsx';
 import { ErrorNote, PageLoading } from '@/components/shared.jsx';
 import { Venue3DCanvas } from '@/components/venue-3d-canvas.jsx';
 import { Badge } from '@/components/ui/badge';
@@ -43,7 +47,15 @@ export default function PublicEventPage() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
+  // Public attendee feedback state
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackPending, setFeedbackPending] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [submittedFeedback, setSubmittedFeedback] = useState(null);
+  const [liveFeedbackSummary, setLiveFeedbackSummary] = useState(null);
+
   const event = eventRequest.data?.event ?? null;
+  const feedbackSummary = liveFeedbackSummary ?? eventRequest.data?.feedbackSummary ?? { averageRating: null, count: 0 };
 
   // Seed local taken seats whenever initial/reloaded API data arrives
   useEffect(() => {
@@ -149,6 +161,29 @@ export default function PublicEventPage() {
       setError(requestError.message);
     } finally {
       setPending(false);
+    }
+  }
+
+  async function submitPublicFeedback(payload) {
+    setFeedbackPending(true);
+    setFeedbackError('');
+    try {
+      const res = await api(`/api/public/events/${encodeURIComponent(slug)}/feedback`, {
+        method: 'POST',
+        body: payload,
+      });
+      setSubmittedFeedback(res.feedback);
+      if (res.feedbackSummary) {
+        setLiveFeedbackSummary({
+          averageRating: res.feedbackSummary.averageRating,
+          count: res.feedbackSummary.count ?? res.feedbackSummary.feedbackCount ?? 0,
+        });
+      }
+      toast.success('Feedback saved — thank you!');
+    } catch (err) {
+      setFeedbackError(err.message);
+    } finally {
+      setFeedbackPending(false);
     }
   }
 
@@ -324,6 +359,16 @@ export default function PublicEventPage() {
                 {event.category}
               </Badge>
               {event.status === 'live' && <Badge variant="rose">Live now</Badge>}
+              {feedbackSummary.count > 0 && feedbackSummary.averageRating !== null && (
+                <Badge
+                  variant="outline"
+                  className="num gap-1 border-apricot/45 bg-apricot/15 text-[#fbd8b3]"
+                >
+                  <Star className="size-3 fill-apricot text-apricot" />
+                  {Number(feedbackSummary.averageRating).toFixed(1)} · {feedbackSummary.count} review
+                  {feedbackSummary.count === 1 ? '' : 's'}
+                </Badge>
+              )}
             </div>
             <h1 className="mt-4 font-display text-3xl leading-tight font-semibold">{event.title}</h1>
             {event.summary && <p className="mt-2.5 max-w-prose text-sm text-sidebar-foreground/75">{event.summary}</p>}
@@ -417,6 +462,15 @@ export default function PublicEventPage() {
                       <p className="mt-2 text-xs text-muted-foreground">
                         Save this screen or check your email — one scan checks you in at the door.
                       </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="mt-3 h-7 text-xs"
+                        onClick={() => setFeedbackOpen(true)}
+                      >
+                        <MessageSquareHeart className="size-3.5 text-apricot" /> Leave Feedback
+                      </Button>
                     </div>
                   </div>
                 </section>
@@ -525,6 +579,83 @@ export default function PublicEventPage() {
                 <p className="mt-1 text-sm text-muted-foreground">This event is no longer accepting registrations.</p>
               </div>
             )}
+
+            {/* Compact Collapsible Verified Attendee Feedback Card */}
+            <section className="overflow-hidden rounded-2xl border border-border bg-paper-sunk/30">
+              <button
+                type="button"
+                aria-expanded={feedbackOpen}
+                onClick={() => setFeedbackOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-paper-sunk/60"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <MessageSquareHeart className="size-4 shrink-0 text-apricot" />
+                  <div className="min-w-0">
+                    <span className="block text-sm font-semibold text-foreground">
+                      Attended this event? Leave Feedback
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      Verify with your ticket code or registered email to rate your experience.
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    'size-4 shrink-0 text-muted-foreground transition-transform duration-200',
+                    feedbackOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+
+              {feedbackOpen && (
+                <div className="border-t border-border bg-card p-5">
+                  {submittedFeedback ? (
+                    <div className="grid gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="press">Feedback saved</Badge>
+                          <StarRatingDisplay rating={submittedFeedback.rating} size="md" />
+                          <span className="num text-sm font-semibold">{submittedFeedback.rating}.0 / 5.0</span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          onClick={() => setSubmittedFeedback(null)}
+                        >
+                          Edit review
+                        </Button>
+                      </div>
+                      {submittedFeedback.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {submittedFeedback.tags.map((tag) => (
+                            <Badge key={tag} variant="outline" className="text-[11px]">
+                              {tag}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                      {submittedFeedback.comment && (
+                        <p className="rounded-lg border border-border bg-paper-sunk/30 px-3.5 py-2.5 text-sm text-foreground">
+                          {submittedFeedback.comment}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <FeedbackComposer
+                      key={registration?.ticket_code ?? 'guest'}
+                      requireIdentity
+                      defaultTicketCode={registration?.ticket_code ?? ''}
+                      defaultEmail={registration?.attendee_email ?? ''}
+                      submitting={feedbackPending}
+                      error={feedbackError}
+                      onSubmit={submitPublicFeedback}
+                    />
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         </article>
         <p className="mt-4 text-center text-xs text-muted-foreground">

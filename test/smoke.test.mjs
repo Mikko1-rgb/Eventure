@@ -391,6 +391,74 @@ try {
         && seatedEventDetail.data.seatAssignments[0]?.attendeeName === 'Seat Alpha',
       seatedEventDetail.data,
     );
+
+    // Attendee Event Feedback: 404 on unknown ticket/email, 201 create, 200 upsert update, accurate organizer summary
+    const invalidFeedback = await call(`/api/public/events/${seatedEvent.data.event.slug}/feedback`, {
+      method: 'POST',
+      body: { ticketCode: 'EVT-NOTFOUND', rating: 5, comment: 'Should reject' },
+    });
+    check('feedback with invalid ticket/email returns 404', invalidFeedback.status === 404, invalidFeedback.data);
+
+    const createdFeedback = await call(`/api/public/events/${seatedEvent.data.event.slug}/feedback`, {
+      method: 'POST',
+      body: {
+        ticketCode: seatOne.data.registration.ticket_code,
+        rating: 4,
+        tags: ['Smooth Check-In', 'Great Venue'],
+        comment: 'Loved the 3D seat booking flow.',
+      },
+    });
+    check(
+      'valid attendee feedback submits cleanly (201)',
+      createdFeedback.status === 201 && createdFeedback.data.feedback?.rating === 4 && createdFeedback.data.feedbackSummary?.count === 1,
+      createdFeedback.data,
+    );
+
+    const updatedFeedback = await call(`/api/public/events/${seatedEvent.data.event.slug}/feedback`, {
+      method: 'POST',
+      body: {
+        email: 'seat-alpha@example.test',
+        rating: 5,
+        tags: ['Great Venue', 'Would Attend Again'],
+        comment: 'Updated to 5 stars after the keynote!',
+      },
+    });
+    check(
+      'updating feedback upserts cleanly without duplicates (200)',
+      updatedFeedback.status === 200
+        && updatedFeedback.data.feedback?.rating === 5
+        && updatedFeedback.data.feedbackSummary?.count === 1
+        && updatedFeedback.data.feedbackSummary?.averageRating === 5,
+      updatedFeedback.data,
+    );
+
+    const orgFeedbackView = await call(`/api/events/${seatedEvent.data.event.id}`, { cookie: owner.cookie });
+    check(
+      'organizer event endpoint returns accurate average rating and feedback comment',
+      orgFeedbackView.status === 200
+        && orgFeedbackView.data.feedbackSummary?.averageRating === 5
+        && orgFeedbackView.data.feedbackSummary?.count === 1
+        && orgFeedbackView.data.feedback?.length === 1
+        && orgFeedbackView.data.feedback[0]?.comment === 'Updated to 5 stars after the keynote!',
+      orgFeedbackView.data.feedbackSummary,
+    );
+
+    const ticketFeedbackGet = await call(`/api/registrations/${seatOne.data.registration.id}`, { cookie: owner.cookie });
+    check(
+      'GET /api/registrations/:id returns saved attendee feedback',
+      ticketFeedbackGet.status === 200 && ticketFeedbackGet.data.feedback?.rating === 5,
+      ticketFeedbackGet.data.feedback,
+    );
+    const ticketFeedbackPost = await call(`/api/registrations/${seatOne.data.registration.id}/feedback`, {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { rating: 4, tags: ['Well Organized'], comment: 'Updated directly from ticket pass.' },
+    });
+    check(
+      'POST /api/registrations/:id/feedback updates feedback cleanly (200)',
+      ticketFeedbackPost.status === 200 && ticketFeedbackPost.data.feedback?.rating === 4,
+      ticketFeedbackPost.data,
+    );
     const staffNotifications = await call('/api/notifications', { cookie: staff.cookie });
     check('guest registration notifies organizer staff', staffNotifications.data.notifications
       .some((notification) => notification.title === 'New registration: Guest Person'));

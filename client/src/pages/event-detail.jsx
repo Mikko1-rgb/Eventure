@@ -9,10 +9,12 @@ import {
   ExternalLink,
   Maximize2,
   Megaphone,
+  MessageSquareHeart,
   Minimize2,
   Pencil,
   Plus,
   RotateCcw,
+  Star,
   Trash2,
   UserPlus,
   X,
@@ -23,6 +25,7 @@ import AttendeeTable from '@/components/attendee-table.jsx';
 import BudgetTable from '@/components/budget-table.jsx';
 import CheckinPanel from '@/components/checkin-panel.jsx';
 import EventFormDialog from '@/components/event-form.jsx';
+import { StarRatingDisplay } from '@/components/feedback-form.jsx';
 import { Empty, ErrorNote, PageLoading } from '@/components/shared.jsx';
 import { Venue3DCanvas } from '@/components/venue-3d-canvas.jsx';
 import { Badge } from '@/components/ui/badge';
@@ -382,6 +385,13 @@ export default function EventDetailPage() {
   const budget = detail.data?.budget ?? [];
   const attendance = detail.data?.attendance ?? [];
   const attendees = attendeeList.data?.attendees ?? [];
+  const feedbackSummary = detail.data?.feedbackSummary ?? {
+    averageRating: null,
+    count: 0,
+    distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+    topTags: [],
+  };
+  const feedbackList = detail.data?.feedback ?? [];
 
   const inspectedAssignment = useMemo(
     () => (inspectedSeatId ? seatAssignments.find((a) => a.seatId === inspectedSeatId) ?? null : null),
@@ -826,6 +836,16 @@ export default function EventDetailPage() {
           {isOrganizerAccount && <TabsTrigger value="attendees">Attendees</TabsTrigger>}
           <TabsTrigger value="budget">Budget</TabsTrigger>
           {isOrganizerAccount && <TabsTrigger value="door">Door</TabsTrigger>}
+          {isOrganizerAccount && (
+            <TabsTrigger value="feedback" className="gap-1.5">
+              <MessageSquareHeart className="size-3.5 text-apricot" /> Feedback
+              {feedbackSummary.count > 0 && (
+                <span className="num rounded-full bg-apricot/15 px-1.5 py-0.5 text-[10px] font-semibold text-apricot">
+                  {feedbackSummary.count}
+                </span>
+              )}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="overview" className="mt-5">
@@ -991,6 +1011,133 @@ export default function EventDetailPage() {
         {isOrganizerAccount && (
           <TabsContent value="door" className="mt-5">
             <CheckinPanel eventId={id} />
+          </TabsContent>
+        )}
+
+        {isOrganizerAccount && (
+          <TabsContent value="feedback" className="mt-5">
+            {feedbackSummary.count === 0 ? (
+              <Empty
+                title="No attendee feedback yet"
+                body="Once guests rate this event from their digital pass or public invitation link, their scores and highlights appear here."
+              />
+            ) : (
+              <div className="grid gap-6">
+                {/* Summary Card: Average Score + 5-to-1 Distribution + Top Tags */}
+                <section className="grid gap-6 rounded-2xl border border-border bg-card p-5 shadow-xs lg:grid-cols-[15rem_1fr_1fr]">
+                  <div className="flex flex-col justify-center rounded-xl border border-border bg-paper-sunk/40 p-4 text-center lg:text-left">
+                    <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                      Average Rating
+                    </span>
+                    <div className="num mt-2 flex items-baseline justify-center gap-1.5 lg:justify-start">
+                      <span className="font-display text-4xl leading-none font-semibold text-foreground">
+                        {Number(feedbackSummary.averageRating ?? 0).toFixed(1)}
+                      </span>
+                      <span className="text-sm text-muted-foreground">/ 5.0</span>
+                    </div>
+                    <div className="mt-2 flex justify-center lg:justify-start">
+                      <StarRatingDisplay rating={feedbackSummary.averageRating ?? 0} size="md" />
+                    </div>
+                    <p className="num mt-2 text-xs text-muted-foreground">
+                      {feedbackSummary.count} verified response{feedbackSummary.count === 1 ? '' : 's'}
+                    </p>
+                  </div>
+
+                  {/* 5-to-1 Rating Distribution Bars */}
+                  <div className="grid content-center gap-2">
+                    <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                      Rating Breakdown
+                    </span>
+                    {[5, 4, 3, 2, 1].map((stars) => {
+                      const count = feedbackSummary.distribution?.[stars] ?? 0;
+                      const pct = feedbackSummary.count > 0 ? Math.round((count / feedbackSummary.count) * 100) : 0;
+                      return (
+                        <div key={stars} className="grid grid-cols-[2.25rem_1fr_2.5rem] items-center gap-2.5 text-xs">
+                          <span className="num inline-flex items-center gap-0.5 font-medium text-foreground">
+                            {stars}
+                            <Star className="size-3 fill-apricot text-apricot" />
+                          </span>
+                          <span className="h-2 overflow-hidden rounded-full bg-paper-sunk">
+                            <span
+                              className="block h-full rounded-full bg-apricot transition-[width] duration-300"
+                              style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }}
+                            />
+                          </span>
+                          <span className="num text-right text-muted-foreground">{count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Top Highlight Tags */}
+                  <div className="flex flex-col justify-center gap-2.5 border-t border-border pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+                    <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                      Top Highlights
+                    </span>
+                    {feedbackSummary.topTags?.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {feedbackSummary.topTags.map((item) => (
+                          <span
+                            key={item.tag}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-cobalt/25 bg-cobalt/[0.06] px-3 py-1 text-xs font-medium text-foreground"
+                          >
+                            {item.tag}
+                            <span className="num text-[11px] font-semibold text-cobalt">{item.count}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No highlight tags selected yet.</p>
+                    )}
+                  </div>
+                </section>
+
+                {/* Chronological Attendee Feedback List */}
+                <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
+                  <header className="flex items-center justify-between border-b border-border bg-paper-sunk/40 px-5 py-3">
+                    <h2 className="text-sm font-semibold text-foreground">Attendee Responses</h2>
+                    <span className="num text-xs text-muted-foreground">{feedbackList.length} total</span>
+                  </header>
+                  <ul className="divide-y divide-border">
+                    {feedbackList.map((entry) => (
+                      <li key={entry.id} className="grid gap-2.5 px-5 py-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StarRatingDisplay rating={entry.rating} size="sm" />
+                            <span className="text-sm font-semibold text-foreground">{entry.attendeeName}</span>
+                            {entry.checkedIn && (
+                              <Badge variant="press" className="text-[10px]">
+                                Checked In
+                              </Badge>
+                            )}
+                            {entry.seatLabel && (
+                              <Badge variant="outline" className="num border-cobalt/25 bg-cobalt/[0.06] text-[10px] text-cobalt">
+                                {entry.seatLabel}
+                              </Badge>
+                            )}
+                          </div>
+                          <span className="num text-xs text-muted-foreground">{dateTime(entry.updatedAt)}</span>
+                        </div>
+
+                        {entry.tags?.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {entry.tags.map((tag) => (
+                              <Badge key={tag} variant="outline" className="bg-paper-sunk/40 text-[11px]">
+                                {tag}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+
+                        {entry.comment && (
+                          <p className="max-w-prose text-sm leading-relaxed text-foreground/90">{entry.comment}</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </div>
+            )}
           </TabsContent>
         )}
       </Tabs>

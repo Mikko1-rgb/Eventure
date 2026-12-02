@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
+import {
+  feedbackForRegistration,
+  feedbackSummaryForEvent,
+  upsertFeedback,
+  validateFeedbackInput,
+} from '../feedback.js';
 import { httpError, requireFields } from '../lib.js';
 import { ticketQrDataUrl } from '../mail.js';
 import { broadcastAnalytics } from '../notify.js';
@@ -65,7 +71,7 @@ router.get('/all', requireUser('admin'), async (req, res) => {
 
 router.get('/:id', requireUser(), async (req, res) => {
   const { rows } = await query(
-    `select r.*, e.title, e.starts_at, e.ends_at, e.status as event_status, e.category,
+    `select r.*, e.title, e.slug as event_slug, e.starts_at, e.ends_at, e.status as event_status, e.category,
             v.name as venue_name, v.city as venue_city, v.address as venue_address
        from registrations r
        join events e on e.id = r.event_id
@@ -78,7 +84,39 @@ router.get('/:id', requireUser(), async (req, res) => {
   if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
     throw httpError(403, 'That ticket belongs to someone else');
   }
-  res.json({ registration });
+  const feedback = await feedbackForRegistration(registration.id);
+  res.json({ registration, feedback });
+});
+
+router.post('/:id/feedback', requireUser(), async (req, res) => {
+  const { rating, tags, comment } = validateFeedbackInput(req.body ?? {});
+  const { rows } = await query('select id, event_id, user_id, status from registrations where id = $1', [req.params.id]);
+  const registration = rows[0];
+  if (!registration) throw httpError(404, 'Ticket not found');
+  if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
+    throw httpError(403, 'That ticket belongs to someone else');
+  }
+  if (registration.status === 'cancelled') {
+    throw httpError(400, 'Cancelled registrations cannot submit feedback');
+  }
+
+  const saved = await upsertFeedback({
+    eventId: registration.event_id,
+    registrationId: registration.id,
+    rating,
+    tags,
+    comment,
+  });
+  const summary = await feedbackSummaryForEvent(registration.event_id);
+
+  res.status(saved.created ? 201 : 200).json({
+    feedback: saved.feedback,
+    feedbackSummary: {
+      averageRating: summary.averageRating,
+      feedbackCount: summary.count,
+      count: summary.count,
+    },
+  });
 });
 
 router.get('/:id/qr', requireUser(), async (req, res) => {

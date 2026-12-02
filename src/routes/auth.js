@@ -11,11 +11,19 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 25, message: 'Too
 router.get('/setup', async (_req, res) => {
   const [{ rows: countRows }, { rows: demoRows }] = await Promise.all([
     query("select count(*)::int as count from users where role in ('admin', 'staff')"),
-    query("select 1 from users where email = 'organizer@gather.test' and role in ('admin', 'staff') limit 1"),
+    query(
+      `select email, role from users
+        where email in ('demo@eventure.app', 'organizer@gather.test')
+          and role in ('admin', 'staff')
+        order by case email when 'demo@eventure.app' then 0 else 1 end
+        limit 1`,
+    ),
   ]);
+  const demoEmail = demoRows[0]?.email ?? null;
   res.json({
     open: countRows[0].count === 0,
-    demoAccountAvailable: demoRows.length > 0,
+    demoAccountAvailable: Boolean(demoEmail),
+    demoEmail,
   });
 });
 

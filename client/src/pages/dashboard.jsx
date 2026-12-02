@@ -460,11 +460,11 @@ export default function DashboardPage() {
 
           {/* Main Analytics Row: 8-col Interactive Chart + 4-col Operational Companion */}
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-8">
+            <div className="min-w-0 lg:col-span-8">
               <OverviewChart events={events} />
             </div>
 
-            <div className="grid gap-5 lg:col-span-4">
+            <div className="grid min-w-0 gap-5 lg:col-span-4">
               {/* Attendance Funnel Summary */}
               <section className="rounded-lg border bg-card p-4 transition-colors duration-200 hover:border-primary/25">
                 <header className="flex items-center justify-between gap-2">
@@ -575,7 +575,7 @@ export default function DashboardPage() {
 
           {/* Bottom Row: Upcoming Events Snapshot (8 cols) + Live Door Feed (4 cols) */}
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-12">
-            <section className="overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-8">
+            <section className="min-w-0 overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-8">
               <header className="flex items-center justify-between border-b px-4 py-3 sm:px-5">
                 <div>
                   <h2 className="text-sm font-semibold">Upcoming events snapshot</h2>
@@ -699,7 +699,7 @@ export default function DashboardPage() {
             </section>
 
             {/* Live Door Activity Feed */}
-            <section className="overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-4">
+            <section className="min-w-0 overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-4">
               <header className="flex items-center justify-between border-b px-4 py-3">
                 <h2 className="text-sm font-semibold">At the door</h2>
                 <Badge variant={connected ? 'rose' : 'muted'} className="hover-pill">

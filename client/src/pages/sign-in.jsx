@@ -12,7 +12,10 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/session';
 
-const DEMO = { email: 'organizer@gather.test', password: 'password123' };
+const DEMO_PRESETS = {
+  'demo@eventure.app': { email: 'demo@eventure.app', password: 'Eventure2026!' },
+  'organizer@gather.test': { email: 'organizer@gather.test', password: 'password123' },
+};
 
 function StubStack() {
   return (
@@ -66,7 +69,8 @@ export default function SignInPage() {
   const [pending, setPending] = useState(false);
   const setup = useApi('/api/auth/setup');
   const canRegister = Boolean(setup.data?.open);
-  const hasDemoAccount = Boolean(setup.data?.demoAccountAvailable);
+  const demoAccount = setup.data?.demoEmail ? DEMO_PRESETS[setup.data.demoEmail] : null;
+  const hasDemoAccount = Boolean(demoAccount);
 
   if (user) return <Navigate to={next ?? '/app'} replace />;
 
@@ -91,9 +95,9 @@ export default function SignInPage() {
 
   function fillDemo() {
     const form = document.getElementById('login-form');
-    if (!form) return;
-    form.elements.email.value = DEMO.email;
-    form.elements.password.value = DEMO.password;
+    if (!form || !demoAccount) return;
+    form.elements.email.value = demoAccount.email;
+    form.elements.password.value = demoAccount.password;
     form.elements.email.focus();
   }
 
@@ -183,7 +187,7 @@ export default function SignInPage() {
                     onClick={fillDemo}
                     className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
                   >
-                    Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
+                    Demo account · <span className="font-medium">{demoAccount.email}</span> / {demoAccount.password} — click to fill
                   </button>
                 )}
               </TabsContent>
@@ -244,7 +248,7 @@ export default function SignInPage() {
                   onClick={fillDemo}
                   className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
                 >
-                  Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
+                  Demo account · <span className="font-medium">{demoAccount.email}</span> / {demoAccount.password} — click to fill
                 </button>
               )}
 

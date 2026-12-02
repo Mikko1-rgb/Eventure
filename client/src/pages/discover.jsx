@@ -154,13 +154,15 @@ export default function DiscoverPage() {
                           </p>
                         )}
                         <div className="mt-2.5 grid gap-1 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1.5 truncate">
+                          <span className="flex min-w-0 items-center gap-1.5">
                             <CalendarDays className="size-3.5 shrink-0" />
-                            {range(event.starts_at, event.ends_at)}
+                            <span className="truncate">{range(event.starts_at, event.ends_at)}</span>
                           </span>
-                          <span className="flex items-center gap-1.5 truncate">
+                          <span className="flex min-w-0 items-center gap-1.5">
                             <MapPin className="size-3.5 shrink-0" />
-                            {[event.venue_name, event.venue_city].filter(Boolean).join(', ') || 'Venue TBD'}
+                            <span className="truncate">
+                              {[event.venue_name, event.venue_city].filter(Boolean).join(', ') || 'Venue TBD'}
+                            </span>
                           </span>
                         </div>
                       </div>

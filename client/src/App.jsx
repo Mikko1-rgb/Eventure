@@ -1,21 +1,24 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import AppShell from './components/app-shell.jsx';
 import { PageLoading } from './components/shared.jsx';
 import { isOrganizer, useAuth } from './lib/session.jsx';
-import AssistantPage from './pages/assistant.jsx';
-import AttendeesPage from './pages/attendees.jsx';
-import DeskPage from './pages/desk.jsx';
-import EventDetailPage from './pages/event-detail.jsx';
-import EventsPage from './pages/events.jsx';
-import HomePage from './pages/home.jsx';
-import NotificationsPage from './pages/notifications.jsx';
-import PublicEventPage from './pages/public-event.jsx';
-import ReportsPage from './pages/reports.jsx';
 import SignInPage from './pages/sign-in.jsx';
-import TeamPage from './pages/team.jsx';
-import TicketDetailPage from './pages/ticket-detail.jsx';
-import VenuesPage from './pages/venues.jsx';
+
+const AssistantPage = lazy(() => import('./pages/assistant.jsx'));
+const AttendeesPage = lazy(() => import('./pages/attendees.jsx'));
+const DeskPage = lazy(() => import('./pages/desk.jsx'));
+const DiscoverPage = lazy(() => import('./pages/discover.jsx'));
+const EventDetailPage = lazy(() => import('./pages/event-detail.jsx'));
+const EventsPage = lazy(() => import('./pages/events.jsx'));
+const HomePage = lazy(() => import('./pages/home.jsx'));
+const NotificationsPage = lazy(() => import('./pages/notifications.jsx'));
+const PublicEventPage = lazy(() => import('./pages/public-event.jsx'));
+const ReportsPage = lazy(() => import('./pages/reports.jsx'));
+const TeamPage = lazy(() => import('./pages/team.jsx'));
+const TicketDetailPage = lazy(() => import('./pages/ticket-detail.jsx'));
+const VenuesPage = lazy(() => import('./pages/venues.jsx'));
 
 function Boot() {
   return (
@@ -53,34 +56,37 @@ function RequireAdmin({ children }) {
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/" element={<SignInPage />} />
-      <Route path="/invite/:slug" element={<PublicEventPage />} />
+    <Suspense fallback={<Boot />}>
+      <Routes>
+        <Route path="/" element={<SignInPage />} />
+        <Route path="/discover" element={<DiscoverPage />} />
+        <Route path="/invite/:slug" element={<PublicEventPage />} />
 
-      <Route
-        path="/app"
-        element={
-          <RequireAuth>
-            <AppShell />
-          </RequireAuth>
-        }
-      >
-        <Route index element={<HomePage />} />
-        <Route path="events" element={<EventsPage />} />
-        <Route path="events/:id" element={<EventDetailPage />} />
-        <Route path="venues" element={<RequireOrganizer><VenuesPage /></RequireOrganizer>} />
-        <Route path="attendees" element={<RequireOrganizer><AttendeesPage /></RequireOrganizer>} />
-        <Route path="desk" element={<RequireOrganizer><DeskPage /></RequireOrganizer>} />
-        <Route path="reports" element={<RequireOrganizer><ReportsPage /></RequireOrganizer>} />
-        <Route path="team" element={<RequireAdmin><TeamPage /></RequireAdmin>} />
-        <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="assistant" element={<AssistantPage />} />
-        <Route path="tickets" element={<Navigate to="/app/events" replace />} />
-        <Route path="tickets/:id" element={<RequireOrganizer><TicketDetailPage /></RequireOrganizer>} />
-        <Route path="*" element={<Navigate to="/app" replace />} />
-      </Route>
+        <Route
+          path="/app"
+          element={
+            <RequireAuth>
+              <AppShell />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<HomePage />} />
+          <Route path="events" element={<EventsPage />} />
+          <Route path="events/:id" element={<EventDetailPage />} />
+          <Route path="venues" element={<RequireOrganizer><VenuesPage /></RequireOrganizer>} />
+          <Route path="attendees" element={<RequireOrganizer><AttendeesPage /></RequireOrganizer>} />
+          <Route path="desk" element={<RequireOrganizer><DeskPage /></RequireOrganizer>} />
+          <Route path="reports" element={<RequireOrganizer><ReportsPage /></RequireOrganizer>} />
+          <Route path="team" element={<RequireAdmin><TeamPage /></RequireAdmin>} />
+          <Route path="notifications" element={<NotificationsPage />} />
+          <Route path="assistant" element={<AssistantPage />} />
+          <Route path="tickets" element={<Navigate to="/app/events" replace />} />
+          <Route path="tickets/:id" element={<RequireOrganizer><TicketDetailPage /></RequireOrganizer>} />
+          <Route path="*" element={<Navigate to="/app" replace />} />
+        </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

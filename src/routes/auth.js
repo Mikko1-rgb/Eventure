@@ -1,17 +1,33 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { hashPassword, verifyPassword, createSession, destroySession, requireUser } from '../auth.js';
+import { rateLimit } from '../lib.js';
 
 const router = Router();
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 25, message: 'Too many sign-in attempts. Wait a few minutes and try again.' });
 
 // The first account owns the workspace; once initialized, public registration
 // closes and new team members are added by an organizer from the Team page.
 router.get('/setup', async (_req, res) => {
-  const { rows } = await query("select count(*)::int as count from users where role in ('admin', 'staff')");
-  res.json({ open: rows[0].count === 0 });
+  const [{ rows: countRows }, { rows: demoRows }] = await Promise.all([
+    query("select count(*)::int as count from users where role in ('admin', 'staff')"),
+    query(
+      `select email, role from users
+        where email in ('demo@eventure.app', 'organizer@gather.test')
+          and role in ('admin', 'staff')
+        order by case email when 'demo@eventure.app' then 0 else 1 end
+        limit 1`,
+    ),
+  ]);
+  const demoEmail = demoRows[0]?.email ?? null;
+  res.json({
+    open: countRows[0].count === 0,
+    demoAccountAvailable: Boolean(demoEmail),
+    demoEmail,
+  });
 });
 
-router.post('/register', async (req, res) => {
+router.post('/register', authLimiter, async (req, res) => {
   const { rows: existingCount } = await query(
     "select count(*)::int as count from users where role in ('admin', 'staff')",
   );
@@ -45,7 +61,7 @@ router.post('/register', async (req, res) => {
   res.status(201).json({ user: rows[0] });
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   const { email, password } = req.body ?? {};
   const normalisedEmail = String(email ?? '').trim().toLowerCase();
 

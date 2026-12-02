@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarDays, QrCode, Wallet } from 'lucide-react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, CalendarDays, QrCode, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -12,37 +12,40 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/session';
 
-const DEMO = { email: 'organizer@gather.test', password: 'password123' };
+const DEMO_PRESETS = {
+  'demo@eventure.app': { email: 'demo@eventure.app', password: 'Eventure2026!' },
+  'organizer@gather.test': { email: 'organizer@gather.test', password: 'password123' },
+};
 
 function StubStack() {
   return (
     <div className="relative mt-10 h-[300px] select-none" aria-hidden>
       <div className="absolute top-14 left-1 w-[78%] rotate-[-7deg] rounded-lg border border-white/10 bg-[#232129] p-4">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] text-white/40">
-          <span>WAREHOUSE SESSIONS</span>
+          <span>MANILA BAY SESSIONS</span>
           <span>VOL. 03</span>
         </div>
         <div className="mt-6 font-display text-2xl leading-none text-white/85">SAT · 19:00</div>
-        <div className="mt-2 text-xs text-white/40">Pier 9, San Francisco</div>
+        <div className="mt-2 text-xs text-white/40">Manila Bay Pavilion, Pasay</div>
       </div>
 
       <div className="absolute top-2 right-0 w-[70%] rotate-[6deg] rounded-lg bg-rose p-4 text-rail shadow-[0_18px_40px_-18px_rgba(0,0,0,0.7)]">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] opacity-70">
-          <span>RISO INTENSIVE</span>
+          <span>SUGBO RISO INTENSIVE</span>
           <span>24 SEATS</span>
         </div>
         <div className="mt-6 font-display text-2xl leading-none">FRI · 10:00</div>
-        <div className="mt-2 text-xs opacity-70">Studio Kestrel, Austin</div>
+        <div className="mt-2 text-xs opacity-70">Sugbo Design Lab, Cebu</div>
         <div className="mt-4 border-t border-dashed border-rail/40 pt-2 font-mono text-[11px]">EVT-8KQ2M7XD</div>
       </div>
 
       <div className="absolute bottom-0 left-8 w-[72%] rotate-[1.5deg] rounded-lg border border-[#34313c] bg-[#f7f4ec] p-4 text-rail shadow-[0_20px_50px_-22px_rgba(0,0,0,0.8)]">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] text-rail/50">
-          <span>SIGNAL &amp; NOISE</span>
+          <span>TUNOG AT TANGHALAN</span>
           <span>DAY 1</span>
         </div>
         <div className="mt-5 font-display text-2xl leading-none">TUE · 09:00</div>
-        <div className="mt-2 text-xs text-rail/50">The Foundry, Portland</div>
+        <div className="mt-2 text-xs text-rail/50">Whitespace Manila, Makati</div>
         <div className="mt-4 flex items-center justify-between border-t border-dashed border-rail/25 pt-2">
           <span className="font-mono text-[11px]">EVT-3FRJ9WKT</span>
           <span className="font-mono text-[11px] text-rail/50">ADMIT ONE</span>
@@ -66,6 +69,8 @@ export default function SignInPage() {
   const [pending, setPending] = useState(false);
   const setup = useApi('/api/auth/setup');
   const canRegister = Boolean(setup.data?.open);
+  const demoAccount = setup.data?.demoEmail ? DEMO_PRESETS[setup.data.demoEmail] : null;
+  const hasDemoAccount = Boolean(demoAccount);
 
   if (user) return <Navigate to={next ?? '/app'} replace />;
 
@@ -90,9 +95,9 @@ export default function SignInPage() {
 
   function fillDemo() {
     const form = document.getElementById('login-form');
-    if (!form) return;
-    form.elements.email.value = DEMO.email;
-    form.elements.password.value = DEMO.password;
+    if (!form || !demoAccount) return;
+    form.elements.email.value = demoAccount.email;
+    form.elements.password.value = demoAccount.password;
     form.elements.email.focus();
   }
 
@@ -176,13 +181,15 @@ export default function SignInPage() {
                   </Button>
                 </form>
 
-                <button
-                  type="button"
-                  onClick={fillDemo}
-                  className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
-                >
-                  Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
-                </button>
+                {hasDemoAccount && (
+                  <button
+                    type="button"
+                    onClick={fillDemo}
+                    className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
+                  >
+                    Demo account · <span className="font-medium">{demoAccount.email}</span> / {demoAccount.password} — click to fill
+                  </button>
+                )}
               </TabsContent>
 
               <TabsContent value="signup" className="mt-5">
@@ -235,19 +242,31 @@ export default function SignInPage() {
                 </Button>
               </form>
 
-              <button
-                type="button"
-                onClick={fillDemo}
-                className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
-              >
-                Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
-              </button>
+              {hasDemoAccount && (
+                <button
+                  type="button"
+                  onClick={fillDemo}
+                  className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
+                >
+                  Demo account · <span className="font-medium">{demoAccount.email}</span> / {demoAccount.password} — click to fill
+                </button>
+              )}
 
               <p className="mt-4 text-xs text-muted-foreground">
                 Public signup is closed. Ask an organizer to add your account from the Team page.
               </p>
             </div>
           )}
+
+          <div className="mt-6 border-t pt-4">
+            <Link
+              to="/discover"
+              className="group inline-flex items-center gap-1.5 text-xs font-medium text-cobalt hover:underline"
+            >
+              Looking for an event as a guest? Browse public events
+              <ArrowRight className="size-3.5 transition-transform duration-180 group-hover:translate-x-0.5" />
+            </Link>
+          </div>
 
           {error && (
             <Alert variant="destructive" className="mt-4">

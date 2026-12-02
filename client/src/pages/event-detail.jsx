@@ -27,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { dateLong, dateTime, exportAttendeesCsv, money, range, statusLabel, statusTone, timeOnly, toInputDateTime } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 
 const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
@@ -252,8 +252,16 @@ function AddAttendeeDialog({ open, onOpenChange, eventId, onSaved }) {
   );
 }
 
+const AUDIENCE_LABELS = {
+  confirmed: 'Confirmed guests',
+  waitlisted: 'Waitlisted guests',
+  checked_in: 'Checked-in guests',
+  all: 'All active guests',
+};
+
 function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
   const [kind, setKind] = useState('info');
+  const [audience, setAudience] = useState('confirmed');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -265,10 +273,10 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
     try {
       const res = await api(`/api/events/${eventId}/announce`, {
         method: 'POST',
-        body: { title: form.get('title'), body: form.get('body'), kind },
+        body: { title: form.get('title'), body: form.get('body'), kind, audience },
       });
       if (res.total === 0) {
-        toast('Nobody is registered yet');
+        toast('No guests match that audience yet');
       } else if (!res.configured || res.failed > 0) {
         toast.warning(res.message);
       } else {
@@ -287,31 +295,48 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Message every attendee</DialogTitle>
-          <DialogDescription>Emailed via SMTP to everyone with a confirmed or pending RSVP.</DialogDescription>
+          <DialogTitle>Message attendees</DialogTitle>
+          <DialogDescription>Send a targeted update via SMTP and record it in the event log.</DialogDescription>
         </DialogHeader>
-        <form className="grid gap-4" onSubmit={submit}>
+        <form key={open ? 'open' : 'closed'} className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-1.5">
             <Label htmlFor="announce-title">Subject</Label>
             <Input id="announce-title" name="title" placeholder="Doors open at 18:30" required autoFocus />
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="announce-body">Message</Label>
-            <Textarea id="announce-body" name="body" rows={3} placeholder="Use the side entrance on Ash Street." />
+            <Textarea id="announce-body" name="body" rows={3} placeholder="Use the Chino Roces entrance." />
           </div>
-          <div className="grid gap-1.5">
-            <Label>Tone</Label>
-            <Select value={kind} onValueChange={setKind}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="info">Information</SelectItem>
-                <SelectItem value="success">Good news</SelectItem>
-                <SelectItem value="warning">Heads up</SelectItem>
-                <SelectItem value="alert">Urgent</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label>Audience</Label>
+              <Select value={audience} onValueChange={setAudience}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(AUDIENCE_LABELS).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>Tone</Label>
+              <Select value={kind} onValueChange={setKind}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="info">Information</SelectItem>
+                  <SelectItem value="success">Good news</SelectItem>
+                  <SelectItem value="warning">Heads up</SelectItem>
+                  <SelectItem value="alert">Urgent</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
@@ -482,13 +507,16 @@ export default function EventDetailPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const isOrganizerAccount = isOrganizer(user);
+  const isAdmin = user?.role === 'admin';
 
   const detail = useApi(`/api/events/${id}`);
   const venues = useApi('/api/venues');
   const attendeeList = useApi(isOrganizerAccount ? `/api/events/${id}/attendees` : null);
 
   const requestedTab = searchParams.get('tab');
-  const allowedTabs = ['overview', 'schedule', 'budget', ...(isOrganizerAccount ? ['attendees', 'door'] : [])];
+  const allowedTabs = isOrganizerAccount
+    ? ['overview', 'schedule', 'attendees', 'budget', 'door']
+    : ['overview', 'schedule', 'budget'];
   const [tab, setTab] = useState(allowedTabs.includes(requestedTab) ? requestedTab : 'overview');
   const [editing, setEditing] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
@@ -499,10 +527,44 @@ export default function EventDetailPage() {
   const [showingInviteQr, setShowingInviteQr] = useState(false);
   const [search, setSearch] = useState('');
 
+  // Keep active tab synced when navigating via ?tab= links or switching events.
+  useEffect(() => {
+    const valid = isOrganizerAccount
+      ? ['overview', 'schedule', 'attendees', 'budget', 'door']
+      : ['overview', 'schedule', 'budget'];
+    setTab(valid.includes(requestedTab) ? requestedTab : 'overview');
+  }, [id, requestedTab, isOrganizerAccount]);
+
+  // Live-refresh KPI counts, attendance log, and attendee table on SSE events.
+  useAnalyticsStream({
+    enabled: isOrganizerAccount,
+    onCheckin: (entry) => {
+      if (entry?.eventId !== id) return;
+      detail.reload();
+      attendeeList.reload();
+    },
+    onSnapshot: (snapshot) => {
+      const updated = snapshot?.events?.find((item) => item.id === id);
+      const current = detail.data?.event;
+      if (!updated || !current) return;
+      if (
+        updated.registered !== current.registered ||
+        updated.checked_in !== current.checked_in ||
+        updated.waitlisted !== current.waitlisted ||
+        updated.budget_actual !== current.budget_actual ||
+        updated.status !== current.status
+      ) {
+        detail.reload();
+        attendeeList.reload();
+      }
+    },
+  });
+
   const event = detail.data?.event;
   const sessions = detail.data?.sessions ?? [];
   const budget = detail.data?.budget ?? [];
   const attendance = detail.data?.attendance ?? [];
+  const announcements = detail.data?.announcements ?? [];
   const attendees = attendeeList.data?.attendees ?? [];
 
   const filteredAttendees = useMemo(() => {
@@ -609,12 +671,16 @@ export default function EventDetailPage() {
             <Button variant="outline" size="sm" onClick={() => setDuplicating(true)}>
               <Copy /> Duplicate event
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
-              <Megaphone /> Message attendees
-            </Button>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={deleteEvent}>
-              <Trash2 /> Delete
-            </Button>
+            {isAdmin && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setAnnouncing(true)}>
+                  <Megaphone /> Message attendees
+                </Button>
+                <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" onClick={deleteEvent}>
+                  <Trash2 /> Delete
+                </Button>
+              </>
+            )}
             {event.status === 'draft' && (
               <Button size="sm" onClick={() => setStatus('published')}>
                 Publish
@@ -756,6 +822,35 @@ export default function EventDetailPage() {
               </ul>
             </section>
           </div>
+
+          {announcements.length > 0 && (
+            <section className="mt-6 rounded-lg border bg-card">
+              <header className="flex items-center justify-between border-b px-4 py-3">
+                <h2 className="text-sm font-semibold">Sent announcements</h2>
+                <span className="text-xs text-muted-foreground">{announcements.length} sent</span>
+              </header>
+              <ul className="divide-y">
+                {announcements.map((item) => (
+                  <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{item.title}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {AUDIENCE_LABELS[item.audience] ?? item.audience}
+                        </Badge>
+                      </div>
+                      {item.body && <p className="mt-0.5 text-xs text-muted-foreground">{item.body}</p>}
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {item.emailed_count}/{item.recipient_count} emailed
+                        {item.sender_name ? ` · by ${item.sender_name}` : ''}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-xs text-muted-foreground">{dateTime(item.created_at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </TabsContent>
 
         <TabsContent value="schedule" className="mt-5">
@@ -884,7 +979,7 @@ export default function EventDetailPage() {
             registered={event.registered}
             checkedIn={event.checked_in}
             onChanged={detail.reload}
-            readOnly={!isOrganizerAccount}
+            readOnly={!isAdmin}
           />
         </TabsContent>
 
@@ -930,7 +1025,7 @@ export default function EventDetailPage() {
           detail.reload();
         }}
       />
-      <AnnounceDialog open={announcing} onOpenChange={setAnnouncing} eventId={id} />
+      <AnnounceDialog open={announcing} onOpenChange={setAnnouncing} eventId={id} onSent={() => detail.reload()} />
       <InviteQrDialog
         open={showingInviteQr}
         onOpenChange={setShowingInviteQr}

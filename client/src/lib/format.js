@@ -1,6 +1,6 @@
-const moneyFormatter = new Intl.NumberFormat('en-US', {
+const moneyFormatter = new Intl.NumberFormat('en-PH', {
   style: 'currency',
-  currency: 'USD',
+  currency: 'PHP',
   maximumFractionDigits: 0,
 });
 
@@ -10,6 +10,11 @@ export const money = (cents) => moneyFormatter.format(Number(cents ?? 0) / 100);
 export const toCents = (value) => Math.round(Number(value || 0) * 100);
 export const compact = (value) => compactFormatter.format(Number(value ?? 0));
 
+export function tzShort(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date(value));
+  return parts.find((part) => part.type === 'timeZoneName')?.value ?? '';
+}
+
 export function dateTime(value) {
   if (!value) return '—';
   return new Date(value).toLocaleString('en-US', {
@@ -18,6 +23,7 @@ export function dateTime(value) {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    timeZoneName: 'short',
   });
 }
 
@@ -38,9 +44,11 @@ export function timeOnly(value) {
 
 export function range(start, end) {
   if (!start) return '—';
+  const tz = tzShort(start);
+  const suffix = tz ? ` ${tz}` : '';
   const sameDay = new Date(start).toDateString() === new Date(end).toDateString();
-  if (sameDay) return `${dateLong(start)} · ${timeOnly(start)}–${timeOnly(end)}`;
-  return `${dateLong(start)} ${timeOnly(start)} → ${dateLong(end)} ${timeOnly(end)}`;
+  if (sameDay) return `${dateLong(start)} · ${timeOnly(start)}–${timeOnly(end)}${suffix}`;
+  return `${dateLong(start)} ${timeOnly(start)} → ${dateLong(end)} ${timeOnly(end)}${suffix}`;
 }
 
 export function relative(value) {

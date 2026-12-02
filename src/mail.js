@@ -154,41 +154,53 @@ export async function deliverAnnouncementEmails({ event, recipients, title, body
 
   let sent = 0;
   let failed = 0;
+  const BATCH_SIZE = 8;
 
-  for (const recipient of uniqueRecipients) {
-    const safeName = escapeHtml(recipient.attendee_name || 'Guest');
-    const safeBody = bodyText ? `<p>${escapeHtml(bodyText).replace(/\r?\n/g, '<br>')}</p>` : '';
-    const text = [
-      `Hi ${recipient.attendee_name || 'Guest'},`,
-      '',
-      `${kindLabel} for ${cleanEventTitle}: ${cleanTitle}`,
-      bodyText ? `\n${bodyText}` : '',
-      recipient.ticket_code ? `\nYour ticket code: ${recipient.ticket_code}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+  for (let start = 0; start < uniqueRecipients.length; start += BATCH_SIZE) {
+    const batch = uniqueRecipients.slice(start, start + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(async (recipient) => {
+        const safeName = escapeHtml(recipient.attendee_name || 'Guest');
+        const safeBody = bodyText ? `<p>${escapeHtml(bodyText).replace(/\r?\n/g, '<br>')}</p>` : '';
+        const text = [
+          `Hi ${recipient.attendee_name || 'Guest'},`,
+          '',
+          `${kindLabel} for ${cleanEventTitle}: ${cleanTitle}`,
+          bodyText ? `\n${bodyText}` : '',
+          recipient.ticket_code ? `\nYour ticket code: ${recipient.ticket_code}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-    const html = [
-      `<p>Hi ${safeName},</p>`,
-      `<p><strong>${escapeHtml(kindLabel)} — ${escapeHtml(cleanEventTitle)}</strong></p>`,
-      `<p><strong>${escapeHtml(cleanTitle)}</strong></p>`,
-      safeBody,
-      recipient.ticket_code ? `<p>Ticket code: <strong>${escapeHtml(recipient.ticket_code)}</strong></p>` : '',
-    ].join('');
+        const html = [
+          `<p>Hi ${safeName},</p>`,
+          `<p><strong>${escapeHtml(kindLabel)} — ${escapeHtml(cleanEventTitle)}</strong></p>`,
+          `<p><strong>${escapeHtml(cleanTitle)}</strong></p>`,
+          safeBody,
+          recipient.ticket_code ? `<p>Ticket code: <strong>${escapeHtml(recipient.ticket_code)}</strong></p>` : '',
+        ].join('');
 
-    try {
-      await mailer.sendMail({
-        from,
-        to: recipient.attendee_email,
-        subject: `${cleanEventTitle}: ${cleanTitle}`,
-        text,
-        html,
-      });
-      sent += 1;
-    } catch (error) {
-      failed += 1;
-      console.error(`Announcement email delivery failed for ${recipient.attendee_email}:`, error);
-    }
+        await mailer.sendMail({
+          from,
+          to: recipient.attendee_email,
+          subject: `${cleanEventTitle}: ${cleanTitle}`,
+          text,
+          html,
+        });
+      }),
+    );
+
+    results.forEach((outcome, index) => {
+      if (outcome.status === 'fulfilled') {
+        sent += 1;
+      } else {
+        failed += 1;
+        console.error(
+          `Announcement email delivery failed for ${batch[index].attendee_email}:`,
+          outcome.reason,
+        );
+      }
+    });
   }
 
   return {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CalendarDays, CalendarPlus, Download, Mail, MapPin, Ticket } from 'lucide-react';
+import { CalendarDays, CalendarPlus, CircleCheck, Download, Mail, MapPin, Printer, Ticket } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ErrorNote, PageLoading } from '@/components/shared.jsx';
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
-import { dateLong, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
+import { dateLong, dateTime, range, statusLabel, statusTone, timeOnly } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 
 const storageKey = (slug) => `eventure.ticket.${slug}`;
@@ -87,7 +87,11 @@ export default function PublicEventPage() {
     try {
       const data = await api(`/api/public/events/${encodeURIComponent(slug)}/register`, {
         method: 'POST',
-        body: { name: form.get('name'), email: form.get('email') },
+        body: {
+          name: form.get('name'),
+          email: form.get('email'),
+          company: form.get('company') || null,
+        },
       });
       setTicket(data);
       saveStoredTicket(slug, data.registration);
@@ -167,18 +171,27 @@ export default function PublicEventPage() {
 
   const sessions = eventRequest.data?.sessions ?? [];
   const registration = ticket?.registration;
+  const waitlistPosition = ticket?.waitlistPosition ?? null;
   const isWaitlisted = registration?.status === 'waitlisted';
+  const isCheckedIn = Boolean(registration?.checked_in_at);
+  const isCancelledEvent = event.status === 'cancelled';
   const isFull = event.seats_remaining === 0;
 
   return (
     <main className="min-h-dvh bg-paper px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-2xl">
-        <Link to="/" className="font-display text-lg font-semibold">Eventure</Link>
+        <div className="no-print flex items-center justify-between gap-4">
+          <Link to="/" className="font-display text-lg font-semibold">Eventure</Link>
+          <Link to="/discover" className="text-xs font-medium text-cobalt hover:underline">
+            Browse public events
+          </Link>
+        </div>
         <article className="mt-6 overflow-hidden rounded-xl border bg-card">
-          <header className="bg-rail px-6 py-7 text-sidebar-foreground sm:px-8">
+          <header className="no-print bg-rail px-6 py-7 text-sidebar-foreground sm:px-8">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="border-sidebar-border text-sidebar-foreground">{event.category}</Badge>
+              <Badge variant="outline" className="border-sidebar-border text-sidebar-foreground capitalize">{event.category}</Badge>
               {event.status === 'live' && <Badge variant="rose">Live now</Badge>}
+              {isCancelledEvent && <Badge variant="destructive">Cancelled</Badge>}
             </div>
             <h1 className="mt-4 font-display text-3xl font-semibold leading-tight">{event.title}</h1>
             {event.summary && <p className="mt-3 max-w-prose text-sm text-sidebar-foreground/70">{event.summary}</p>}
@@ -189,23 +202,25 @@ export default function PublicEventPage() {
           </header>
 
           <div className="grid gap-6 p-6 sm:p-8">
-            {event.description && <p className="whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{event.description}</p>}
-            <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-muted-foreground">
-              <div className="flex flex-wrap gap-4">
-                <span>{event.seats_remaining} seat{event.seats_remaining === 1 ? '' : 's'} remaining</span>
-                <span>Capacity {event.capacity}</span>
+            {event.description && <p className="no-print whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{event.description}</p>}
+            {!isCancelledEvent && (
+              <div className="no-print flex flex-wrap items-center justify-between gap-4 text-xs text-muted-foreground">
+                <div className="flex flex-wrap gap-4">
+                  <span>{event.seats_remaining} seat{event.seats_remaining === 1 ? '' : 's'} remaining</span>
+                  <span>Capacity {event.capacity}</span>
+                </div>
+                <a
+                  href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`}
+                  download={`${event.slug}.ics`}
+                  className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline"
+                >
+                  <CalendarPlus className="size-3.5" /> Add to calendar
+                </a>
               </div>
-              <a
-                href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`}
-                download={`${event.slug}.ics`}
-                className="inline-flex items-center gap-1.5 font-medium text-cobalt hover:underline"
-              >
-                <CalendarPlus className="size-3.5" /> Add to calendar
-              </a>
-            </div>
+            )}
 
             {sessions.length > 0 && (
-              <section className="rounded-lg border bg-paper-sunk/25 p-4">
+              <section className="no-print rounded-lg border bg-paper-sunk/25 p-4">
                 <h2 className="text-sm font-semibold">Schedule</h2>
                 <ul className="mt-3 divide-y">
                   {sessions.map((session) => (
@@ -226,26 +241,51 @@ export default function PublicEventPage() {
             )}
 
             {registration ? (
-              <section className="rounded-lg border bg-paper-sunk/40 p-5" aria-live="polite">
+              <section className="print-ticket rounded-lg border bg-paper-sunk/40 p-5" aria-live="polite">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Badge variant={statusTone[registration.status] ?? 'muted'}>{statusLabel[registration.status] ?? registration.status}</Badge>
-                  <span className="text-xs text-muted-foreground">{registration.attendee_name} · {registration.attendee_email}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={isCheckedIn ? 'press' : statusTone[registration.status] ?? 'muted'}>
+                      {isCheckedIn ? 'Checked in' : statusLabel[registration.status] ?? registration.status}
+                    </Badge>
+                    {isWaitlisted && waitlistPosition && (
+                      <Badge variant="apricot">#{waitlistPosition} in queue</Badge>
+                    )}
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {registration.attendee_name}{registration.company ? ` (${registration.company})` : ''} · {registration.attendee_email}
+                  </span>
                 </div>
-                <h2 className="mt-3 text-lg font-semibold">{isWaitlisted ? 'You are on the waitlist' : 'Your RSVP is confirmed'}</h2>
+                <h2 className="mt-3 text-lg font-semibold">
+                  {isCheckedIn
+                    ? 'You are checked in'
+                    : isWaitlisted
+                      ? `You are on the waitlist${waitlistPosition ? ` (#${waitlistPosition} in line)` : ''}`
+                      : 'Your RSVP is confirmed'}
+                </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {ticket.emailDelivery
-                    ? ticket.emailDelivery.sent
+                  {isCheckedIn ? (
+                    <span className="inline-flex items-center gap-1.5 text-press">
+                      <CircleCheck className="size-4" /> Checked in {dateTime(registration.checked_in_at)}
+                    </span>
+                  ) : ticket.emailDelivery ? (
+                    ticket.emailDelivery.sent
                       ? `We sent your ticket to ${registration.attendee_email}.`
                       : ticket.emailDelivery.message
-                    : 'Your ticket is shown below. Save your code for entry.'}
+                  ) : (
+                    'Your ticket is shown below. Save your code for entry.'
+                  )}
                 </p>
                 <div className="mt-5 flex flex-col items-center gap-4 rounded-md border bg-background p-4 sm:flex-row">
                   {ticket.qrDataUrl && <img src={ticket.qrDataUrl} alt={`Ticket QR code for ${event.title}`} width={160} height={160} />}
                   <div className="flex-1 text-center sm:text-left">
-                    <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground sm:justify-start"><Ticket className="size-4" /> Ticket code</p>
+                    <p className="text-xs font-medium text-foreground">{event.title}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{range(event.starts_at, event.ends_at)}</p>
+                    <p className="mt-2 flex items-center justify-center gap-2 text-xs text-muted-foreground sm:justify-start">
+                      <Ticket className="size-4" /> Ticket code
+                    </p>
                     <p className="mt-1 font-mono text-lg font-semibold tracking-wider">{registration.ticket_code}</p>
                     <p className="mt-2 text-xs text-muted-foreground">Save this screen or download your QR code for check-in.</p>
-                    <div className="mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
+                    <div className="no-print mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
                       {ticket.qrDataUrl && (
                         <Button asChild size="sm" variant="outline">
                           <a href={ticket.qrDataUrl} download={`ticket-${registration.ticket_code}.png`}>
@@ -253,12 +293,17 @@ export default function PublicEventPage() {
                           </a>
                         </Button>
                       )}
-                      <Button asChild size="sm" variant="outline">
-                        <a href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`} download={`${event.slug}.ics`}>
-                          <CalendarPlus /> Add to calendar
-                        </a>
+                      <Button type="button" size="sm" variant="outline" onClick={() => window.print()}>
+                        <Printer /> Print
                       </Button>
-                      {event.registration_open && (
+                      {!isCancelledEvent && (
+                        <Button asChild size="sm" variant="outline">
+                          <a href={`/api/public/events/${encodeURIComponent(slug)}/calendar.ics`} download={`${event.slug}.ics`}>
+                            <CalendarPlus /> Add to calendar
+                          </a>
+                        </Button>
+                      )}
+                      {event.registration_open && !isCheckedIn && (
                         <Button
                           type="button"
                           size="sm"
@@ -274,6 +319,13 @@ export default function PublicEventPage() {
                   </div>
                 </div>
               </section>
+            ) : isCancelledEvent ? (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-5">
+                <h2 className="font-semibold text-destructive">This event was cancelled</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  The organizer cancelled this event, so RSVPs are closed. Reach out to the organizer if you have questions.
+                </p>
+              </div>
             ) : event.registration_open ? (
               <section className="rounded-lg border p-5">
                 <h2 className="text-lg font-semibold">{isFull ? 'Join the waitlist' : 'RSVP'}</h2>
@@ -290,6 +342,10 @@ export default function PublicEventPage() {
                   <div className="grid gap-1.5">
                     <Label htmlFor="guest-email">Email</Label>
                     <Input id="guest-email" name="email" type="email" autoComplete="email" maxLength={254} required />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="guest-company">Company or organization (optional)</Label>
+                    <Input id="guest-company" name="company" autoComplete="organization" maxLength={120} />
                   </div>
                   {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
                   <Button type="submit" disabled={pending}>

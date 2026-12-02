@@ -4,14 +4,31 @@ import { streamCount } from './realtime.js';
 // One function builds the whole dashboard, so the first paint and every live
 // update carry exactly the same shape.
 export async function analyticsSnapshot() {
-  const [totals, trend, categories, budgetByEvent, upcoming, activity, ticketTypes, actionItems] = await Promise.all([
+  const [
+    totals,
+    trend,
+    categories,
+    budgetByEvent,
+    upcoming,
+    activity,
+    ticketTypes,
+    ticketTypesByEvent,
+    actionItems,
+    eventMetrics,
+  ] = await Promise.all([
     query(`
       select
         (select count(*) from events)::int as events,
         (select count(*) from events where status in ('published', 'live'))::int as published,
+        (select count(*) from events where status = 'live')::int as live,
+        (select count(*) from events where status = 'draft')::int as draft,
+        (select count(*) from events where status = 'completed')::int as completed,
+        (select coalesce(sum(capacity), 0) from events where status <> 'cancelled')::int as capacity,
         (select count(*) from registrations where status <> 'cancelled')::int as registrations,
-        (select count(*) from registrations where checked_in_at is not null)::int as checked_in,
+        (select count(*) from registrations where status in ('confirmed', 'pending'))::int as confirmed,
+        (select count(*) from registrations where checked_in_at is not null and status <> 'cancelled')::int as checked_in,
         (select count(*) from registrations where status = 'waitlisted')::int as waitlisted,
+        (select count(*) from registrations where status = 'cancelled')::int as cancelled,
         (select count(*) from venues)::int as venues,
         (select coalesce(sum(planned_cents), 0) from budget_items)::int as budget_planned,
         (select coalesce(sum(actual_cents), 0) from budget_items)::int as budget_actual,
@@ -43,10 +60,12 @@ export async function analyticsSnapshot() {
       order by actual desc limit 6
     `),
     query(`
-      select e.id, e.title, e.status, e.category, e.capacity, e.starts_at, e.ends_at,
+      select e.id, e.title, e.slug, e.status, e.category, e.accent, e.capacity, e.starts_at, e.ends_at,
         v.name as venue_name,
         (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in
+        (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as confirmed,
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
+        (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted
       from events e left join venues v on v.id = e.venue_id
       where e.status in ('published', 'live') and e.ends_at > now() - interval '1 day'
       order by e.starts_at asc limit 6
@@ -63,6 +82,11 @@ export async function analyticsSnapshot() {
       select ticket_type, count(*)::int as count
       from registrations where status <> 'cancelled'
       group by ticket_type order by count desc
+    `),
+    query(`
+      select event_id, ticket_type, count(*)::int as count
+      from registrations where status <> 'cancelled'
+      group by event_id, ticket_type order by count desc, ticket_type asc
     `),
     query(`
       select ranked.*
@@ -116,6 +140,22 @@ export async function analyticsSnapshot() {
       order by priority, starts_at asc
       limit 10
     `),
+    query(`
+      select e.id, e.title, e.slug, e.status, e.category, e.accent, e.capacity, e.starts_at, e.ends_at,
+        v.name as venue_name,
+        (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+        (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as confirmed,
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
+        (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
+        (select count(*) from registrations r where r.event_id = e.id and r.status = 'cancelled')::int as cancelled,
+        (select coalesce(sum(b.planned_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_planned,
+        (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual,
+        (select count(*) from budget_items b where b.event_id = e.id and not b.paid and b.actual_cents > 0)::int as unpaid_items
+      from events e left join venues v on v.id = e.venue_id
+      where e.status <> 'cancelled'
+      order by e.starts_at asc
+      limit 24
+    `),
   ]);
 
   const t = totals.rows[0];
@@ -129,8 +169,10 @@ export async function analyticsSnapshot() {
     categories: categories.rows,
     budgetByEvent: budgetByEvent.rows,
     upcoming: upcoming.rows,
+    events: eventMetrics.rows,
     activity: activity.rows,
     ticketTypes: ticketTypes.rows,
+    ticketTypesByEvent: ticketTypesByEvent.rows,
     actionItems: actionItems.rows,
     streams: streamCount(),
     generatedAt: new Date().toISOString(),

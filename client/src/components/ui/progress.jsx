@@ -9,12 +9,12 @@ function Progress({ className, value = 0, max = 100, tone = 'primary', ...props 
       aria-valuenow={Math.round(percent)}
       aria-valuemin={0}
       aria-valuemax={100}
-      className={cn('h-1.5 w-full overflow-hidden rounded-full bg-muted', className)}
+      className={cn('progress-track h-1.5 w-full overflow-hidden rounded-full bg-muted', className)}
       {...props}
     >
       <div
         className={cn(
-          'h-full rounded-full transition-[width] duration-500',
+          'progress-fill h-full rounded-full',
           tone === 'rose' && 'bg-rose',
           tone === 'press' && 'bg-press',
           tone === 'apricot' && 'bg-apricot',

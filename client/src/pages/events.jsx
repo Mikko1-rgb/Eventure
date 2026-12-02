@@ -52,8 +52,8 @@ export default function EventsPage() {
         meta={<span>{events.length} event{events.length === 1 ? '' : 's'}</span>}
       >
         {isOrganizerAccount && (
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> New event
+          <Button size="sm" className="group" onClick={() => setCreating(true)}>
+            <Plus className="transition-transform duration-200 group-hover:scale-105" /> New event
           </Button>
         )}
       </PageHeader>
@@ -65,22 +65,23 @@ export default function EventsPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search events or venues"
-            className="pl-8"
+            className="pl-8 transition-colors hover:border-primary/40"
             aria-label="Search events"
           />
         </div>
 
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1.5">
           {STATUS_FILTERS.map(([value, label]) => (
             <button
               key={value}
               type="button"
               onClick={() => setStatus(value)}
+              aria-pressed={status === value}
               className={cn(
-                'rounded-full border px-3 py-1.5 text-xs transition-colors',
+                'hover-pill cursor-pointer rounded-full border px-3 py-1.5 text-xs',
                 status === value
-                  ? 'border-cobalt/30 bg-cobalt/10 font-medium text-cobalt'
-                  : 'border-border text-muted-foreground hover:bg-accent',
+                  ? 'border-cobalt/35 bg-cobalt/10 font-medium text-cobalt shadow-[0_1px_4px_-1px_rgba(43,63,224,0.18)]'
+                  : 'border-border bg-card/60 text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
               {label}

@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { query } from './db.js';
 import authRoutes from './routes/auth.js';
 import eventRoutes from './routes/events.js';
 import registrationRoutes from './routes/registrations.js';
@@ -16,8 +17,27 @@ import publicEventRoutes from './routes/public-events.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self)');
+  next();
+});
+
 app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(here, '..', 'public')));
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    await query('select 1');
+    res.json({ ok: true, db: 'up', uptime: Math.round(process.uptime()) });
+  } catch (err) {
+    console.error('Healthcheck failed:', err.message);
+    res.status(503).json({ ok: false, db: 'down' });
+  }
+});
 
 app.use('/api/auth', authRoutes);
 app.use('/api/public/events', publicEventRoutes);
@@ -50,6 +70,15 @@ app.use((req, res, next) => {
 // Must stay last and must keep all four arguments, or Express treats it as a
 // normal middleware and errors fall through to the default handler.
 app.use((err, req, res, _next) => {
+  if (!err.status && err.code === '22P02') {
+    return res.status(400).json({ error: 'Invalid identifier or value format' });
+  }
+  if (!err.status && err.code === '23503') {
+    return res.status(404).json({ error: 'Related record not found' });
+  }
+  if (!err.status && err.code === '23514') {
+    return res.status(400).json({ error: 'Value violates a data rule' });
+  }
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
   if (status >= 500) console.error(err);
   res.status(status).json({

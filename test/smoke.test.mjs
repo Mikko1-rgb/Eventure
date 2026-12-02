@@ -202,6 +202,16 @@ try {
   if (!ready) {
     console.log(appLog);
   } else {
+    const healthRes = await fetch(`${APP}/api/health`);
+    const healthData = await healthRes.json();
+    check('health endpoint confirms Postgres connectivity', healthRes.status === 200 && healthData?.ok === true && healthData?.db === 'up', healthData);
+    check(
+      'security headers are set without x-powered-by',
+      healthRes.headers.get('x-content-type-options') === 'nosniff'
+        && healthRes.headers.get('x-frame-options') === 'DENY'
+        && !healthRes.headers.get('x-powered-by'),
+    );
+
     console.log('\n[3] accounts');
     check('guarded /me is 401 when signed out', (await call('/api/auth/me')).status === 401);
     check('initial workspace setup is open', (await call('/api/auth/setup')).data?.open === true);
@@ -737,9 +747,219 @@ try {
     const perGuestChat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'What is our cost per guest?' },
     });
-    check('assistant calculates cost per guest', perGuestChat.status === 200 && /\$[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
+    check('assistant calculates cost per guest', perGuestChat.status === 200 && /(?:₱|PHP\s?)[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
+    const speakerChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Who is speaking on the agenda?' },
+    });
+    check('assistant answers agenda speaker questions', speakerChat.status === 200 && /Opening keynote|Keynote|Opening/i.test(speakerChat.data.reply ?? ''), speakerChat.data);
+    const unpaidChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Which invoices are unpaid?' },
+    });
+    check('assistant answers unpaid invoice questions', unpaidChat.status === 200 && /(?:₱|PHP\s?)25|unpaid/i.test(unpaidChat.data.reply ?? ''), unpaidChat.data);
     const recs = await call('/api/assistant/recommendations', { cookie: staff.cookie });
-    check('recommendations endpoint responds with operational priorities', Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations', recs.data);
+    check(
+      'recommendations endpoint responds with operational priorities and gemini status',
+      Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations' && typeof recs.data?.geminiConfigured === 'boolean',
+      recs.data,
+    );
+
+    const offlineNext = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'What is next on the calendar?', offlineMode: true },
+    });
+    check(
+      'offline assistant answers next-event query from live DB',
+      offlineNext.status === 200
+        && offlineNext.data?.mode === 'local'
+        && offlineNext.data?.offline === true
+        && offlineNext.data?.reply?.includes('Smoke Test Conference'),
+      offlineNext.data,
+    );
+
+    const offlineWaitlist = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Which events have a waitlist?', offlineMode: true },
+    });
+    check(
+      'offline assistant reports live waitlist status',
+      offlineWaitlist.status === 200
+        && offlineWaitlist.data?.mode === 'local'
+        && offlineWaitlist.data?.reply?.includes('Smoke Test Conference'),
+      offlineWaitlist.data,
+    );
+
+    const offlineAttendee = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Find attendee Waiting Five', offlineMode: true },
+    });
+    check(
+      'offline assistant returns attendee ticket confirm card from live DB',
+      offlineAttendee.status === 200
+        && offlineAttendee.data?.action?.type === 'attendee_ticket'
+        && offlineAttendee.data?.action?.display?.attendeeName === 'Waiting Five'
+        && offlineAttendee.data?.action?.display?.ticketCode === waitingFive.data.attendee.ticket_code,
+      offlineAttendee.data,
+    );
+
+    const offlineDraft = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Create a draft event "Offline Demo Summit" next Friday for 35 seats', offlineMode: true },
+    });
+    const draftConfirm = offlineDraft.data?.action?.endpoint
+      ? await call(offlineDraft.data.action.endpoint, {
+          method: offlineDraft.data.action.method,
+          cookie: owner.cookie,
+          body: offlineDraft.data.action.payload,
+        })
+      : null;
+    check(
+      'offline assistant builds a valid draft-event confirm card that persists cleanly',
+      offlineDraft.status === 200
+        && offlineDraft.data?.mode === 'local'
+        && offlineDraft.data?.action?.type === 'create_event'
+        && offlineDraft.data?.action?.payload?.title === 'Offline Demo Summit'
+        && offlineDraft.data?.action?.payload?.capacity === 35
+        && draftConfirm?.status === 201
+        && draftConfirm?.data?.event?.status === 'draft',
+      { draft: offlineDraft.data, confirm: draftConfirm?.data },
+    );
+
+    const offlineBudgetCard = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Add ₱15,000 for AV to Smoke Test Conference', offlineMode: true },
+    });
+    check(
+      'offline assistant builds a valid budget-item confirm card',
+      offlineBudgetCard.status === 200
+        && offlineBudgetCard.data?.action?.type === 'add_budget_item'
+        && offlineBudgetCard.data?.action?.payload?.plannedCents === 1500000
+        && offlineBudgetCard.data?.action?.payload?.category === 'av',
+      offlineBudgetCard.data,
+    );
+
+    console.log('\n[9b] audit hardening checks');
+    check('invalid UUID returns 400 instead of 500', (await call('/api/events/not-a-uuid', { cookie: owner.cookie })).status === 400);
+
+    const publicDirectory = await call('/api/public/events');
+    check(
+      'public discovery lists published events without internal ids',
+      publicDirectory.status === 200
+        && Array.isArray(publicDirectory.data?.events)
+        && publicDirectory.data.events.some((item) => item.slug === event.data.event.slug)
+        && publicDirectory.data.events.every((item) => item.id === undefined),
+      publicDirectory.data,
+    );
+
+    check(
+      'manual waitlist promotion cannot exceed event capacity',
+      (await call(`/api/events/attendees/${waitingFour.data.attendee.id}`, {
+        method: 'PATCH', cookie: owner.cookie, body: { status: 'confirmed' },
+      })).status === 400,
+    );
+
+    const checkedInCancelAttempt = await call(`/api/registrations/scan`, {
+      method: 'POST', cookie: owner.cookie, body: { code: waitingFive.data.attendee.ticket_code, mode: 'entry' },
+    });
+    check('checked-in guest cannot self-cancel via public link',
+      checkedInCancelAttempt.status === 200
+        && (await call(`/api/public/events/${event.data.event.slug}/ticket/cancel`, {
+          method: 'POST',
+          body: { email: 'waiting-five@example.test', ticketCode: waitingFive.data.attendee.ticket_code },
+        })).status === 400,
+    );
+
+    const tempStaff = await call('/api/users', {
+      method: 'POST', cookie: owner.cookie,
+      body: { email: 'temp-crew@example.test', password: 'password123', fullName: 'Temp Crew', role: 'staff' },
+    });
+    check('organizer cannot delete own account 400', (await call(`/api/users/${owner.data.user.id}`, {
+      method: 'DELETE', cookie: owner.cookie,
+    })).status === 400);
+    check('organizer can remove a team member',
+      tempStaff.status === 201
+        && (await call(`/api/users/${tempStaff.data.user.id}`, {
+          method: 'DELETE', cookie: owner.cookie,
+        })).status === 200,
+    );
+
+    check('staff cannot delete events 403', (await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'DELETE', cookie: staff.cookie,
+    })).status === 403);
+    check('staff cannot delete venues 403', (await call(`/api/venues/${venue.data.venue.id}`, {
+      method: 'DELETE', cookie: staff.cookie,
+    })).status === 403);
+    check('staff cannot modify budgets 403', (await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: staff.cookie, body: { label: 'Sneaky', plannedCents: 100 },
+    })).status === 403);
+    check('staff cannot send announcements 403', (await call(`/api/events/${eventId}/announce`, {
+      method: 'POST', cookie: staff.cookie, body: { title: 'Unauthorized blast' },
+    })).status === 403);
+
+    check('overlapping venue booking is rejected 409', (await call('/api/events', {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Double Booked Event',
+        venueId: venue.data.venue.id,
+        startsAt: tomorrow(25),
+        endsAt: tomorrow(27),
+      },
+    })).status === 409);
+
+    check('overlapping agenda room slot is rejected 409', (await call(`/api/events/${eventId}/sessions`, {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Conflicting Talk',
+        room: 'Main Hall',
+        startsAt: tomorrow(24),
+        endsAt: tomorrow(25),
+      },
+    })).status === 409);
+
+    const editedAttendee = await call(`/api/events/attendees/${waitingFive.data.attendee.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Five Edited', company: 'Eventure Labs', ticket_type: 'vip' },
+    });
+    check(
+      'organizer can edit attendee details without re-issuing ticket',
+      editedAttendee.status === 200
+        && editedAttendee.data.attendee?.attendee_name === 'Waiting Five Edited'
+        && editedAttendee.data.attendee?.company === 'Eventure Labs'
+        && editedAttendee.data.attendee?.ticket_type === 'vip'
+        && editedAttendee.data.attendee?.ticket_code === waitingFive.data.attendee.ticket_code,
+      editedAttendee.data,
+    );
+
+    const targetedAnnouncement = await call(`/api/events/${eventId}/announce`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Waitlist update', body: 'We may open a second date.', audience: 'waitlisted', kind: 'info' },
+    });
+    const eventAfterAnnounce = await call(`/api/events/${eventId}`, { cookie: owner.cookie });
+    check(
+      'announcements support audience targeting and persist history',
+      targetedAnnouncement.status === 200
+        && targetedAnnouncement.data.audience === 'waitlisted'
+        && targetedAnnouncement.data.announcement?.title === 'Waitlist update'
+        && eventAfterAnnounce.data.announcements?.some((a) => a.title === 'Waitlist update' && a.audience === 'waitlisted'),
+      { targeted: targetedAnnouncement.data, history: eventAfterAnnounce.data?.announcements },
+    );
+
+    const cancelEventTest = await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { status: 'cancelled' },
+    });
+    const cancelledPublic = await call(`/api/public/events/${staffEvent.data.event.slug}`);
+    check(
+      'cancelled event shows cancelled notice publicly with RSVP closed',
+      cancelEventTest.status === 200
+        && cancelledPublic.status === 200
+        && cancelledPublic.data.event?.status === 'cancelled'
+        && cancelledPublic.data.event?.registration_open === false,
+      cancelledPublic.data,
+    );
 
     console.log('\n[10] existing attendee access is disabled without deleting history');
     const linkedTicket = await call('/api/registrations', {

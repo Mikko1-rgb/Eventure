@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 
@@ -7,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { compact, timeOnly } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 
 function isToday(value) {
   const date = new Date(value);
@@ -21,13 +22,19 @@ function isToday(value) {
 
 export default function DeskPage() {
   const analytics = useApi('/api/analytics');
-  const events = useApi('/api/events');
+  const [snapshot, setSnapshot] = useState(null);
 
-  if (analytics.loading && !analytics.data) return <PageLoading rows={3} />;
-  if (analytics.error) return <ErrorNote error={analytics.error} />;
+  useEffect(() => {
+    if (analytics.data) setSnapshot(analytics.data);
+  }, [analytics.data]);
 
-  const totals = analytics.data?.totals;
-  const onToday = (events.data?.events ?? []).filter(
+  const connected = useAnalyticsStream({ onSnapshot: setSnapshot });
+
+  if (analytics.loading && !snapshot) return <PageLoading rows={3} />;
+  if (analytics.error && !snapshot) return <ErrorNote error={analytics.error} />;
+
+  const totals = snapshot?.totals;
+  const onToday = (snapshot?.events ?? snapshot?.upcoming ?? []).filter(
     (event) => isToday(event.starts_at) || event.status === 'live',
   );
 
@@ -39,7 +46,8 @@ export default function DeskPage() {
         meta={
           <>
             <span className="flex items-center gap-1.5">
-              <span className="pulse-dot" /> Live
+              <span className={connected ? 'pulse-dot' : 'size-1.5 rounded-full bg-muted-foreground'} />
+              {connected ? 'Live' : 'Reconnecting…'}
             </span>
             <span aria-hidden>·</span>
             <span>Updates as each ticket is scanned</span>

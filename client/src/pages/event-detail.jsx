@@ -305,7 +305,7 @@ function AnnounceDialog({ open, onOpenChange, eventId, onSent }) {
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="announce-body">Message</Label>
-            <Textarea id="announce-body" name="body" rows={3} placeholder="Use the side entrance on Ash Street." />
+            <Textarea id="announce-body" name="body" rows={3} placeholder="Use the Chino Roces entrance." />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">

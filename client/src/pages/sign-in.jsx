@@ -22,30 +22,30 @@ function StubStack() {
     <div className="relative mt-10 h-[300px] select-none" aria-hidden>
       <div className="absolute top-14 left-1 w-[78%] rotate-[-7deg] rounded-lg border border-white/10 bg-[#232129] p-4">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] text-white/40">
-          <span>WAREHOUSE SESSIONS</span>
+          <span>MANILA BAY SESSIONS</span>
           <span>VOL. 03</span>
         </div>
         <div className="mt-6 font-display text-2xl leading-none text-white/85">SAT · 19:00</div>
-        <div className="mt-2 text-xs text-white/40">Pier 9, San Francisco</div>
+        <div className="mt-2 text-xs text-white/40">Manila Bay Pavilion, Pasay</div>
       </div>
 
       <div className="absolute top-2 right-0 w-[70%] rotate-[6deg] rounded-lg bg-rose p-4 text-rail shadow-[0_18px_40px_-18px_rgba(0,0,0,0.7)]">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] opacity-70">
-          <span>RISO INTENSIVE</span>
+          <span>SUGBO RISO INTENSIVE</span>
           <span>24 SEATS</span>
         </div>
         <div className="mt-6 font-display text-2xl leading-none">FRI · 10:00</div>
-        <div className="mt-2 text-xs opacity-70">Studio Kestrel, Austin</div>
+        <div className="mt-2 text-xs opacity-70">Sugbo Design Lab, Cebu</div>
         <div className="mt-4 border-t border-dashed border-rail/40 pt-2 font-mono text-[11px]">EVT-8KQ2M7XD</div>
       </div>
 
       <div className="absolute bottom-0 left-8 w-[72%] rotate-[1.5deg] rounded-lg border border-[#34313c] bg-[#f7f4ec] p-4 text-rail shadow-[0_20px_50px_-22px_rgba(0,0,0,0.8)]">
         <div className="flex items-center justify-between text-[10px] tracking-[0.14em] text-rail/50">
-          <span>SIGNAL &amp; NOISE</span>
+          <span>TUNOG AT TANGHALAN</span>
           <span>DAY 1</span>
         </div>
         <div className="mt-5 font-display text-2xl leading-none">TUE · 09:00</div>
-        <div className="mt-2 text-xs text-rail/50">The Foundry, Portland</div>
+        <div className="mt-2 text-xs text-rail/50">Whitespace Manila, Makati</div>
         <div className="mt-4 flex items-center justify-between border-t border-dashed border-rail/25 pt-2">
           <span className="font-mono text-[11px]">EVT-3FRJ9WKT</span>
           <span className="font-mono text-[11px] text-rail/50">ADMIT ONE</span>

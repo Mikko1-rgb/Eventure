@@ -5,10 +5,10 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
-  CircleDollarSign,
   ExternalLink,
   Flame,
   MapPin,
+  PhilippinePeso,
   Plus,
   RefreshCw,
   ScanLine,
@@ -108,7 +108,7 @@ function buildSmartAlerts(events, actionItems) {
         summary: `${money(over)} over planned budget (${money(event.budget_actual)} committed)`,
         badge: 'Over budget',
         tone: 'rose',
-        icon: CircleDollarSign,
+        icon: PhilippinePeso,
         to: `/app/events/${event.id}?tab=budget`,
       });
     }
@@ -125,7 +125,7 @@ function buildSmartAlerts(events, actionItems) {
         summary: `${item.item_count} open invoice${item.item_count === 1 ? '' : 's'} · ${money(item.amount_cents)} due`,
         badge: 'Unpaid',
         tone: 'apricot',
-        icon: CircleDollarSign,
+        icon: PhilippinePeso,
         to: `/app/events/${item.event_id}?tab=budget`,
       });
     } else if (item.kind === 'draft') {
@@ -435,7 +435,7 @@ export default function DashboardPage() {
                         : 'bg-press/10 text-press',
                   )}
                 >
-                  <CircleDollarSign className="size-3.5" />
+                  <PhilippinePeso className="size-3.5" />
                 </span>
               </div>
               <div className="mt-2 flex items-baseline gap-2">

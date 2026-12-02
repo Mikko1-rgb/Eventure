@@ -100,7 +100,7 @@ function BudgetLineDialog({ open, onOpenChange, eventId, item = null, onSaved })
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="budget-planned">Planned (USD)</Label>
+              <Label htmlFor="budget-planned">Planned (PHP)</Label>
               <Input
                 id="budget-planned"
                 name="planned"
@@ -111,7 +111,7 @@ function BudgetLineDialog({ open, onOpenChange, eventId, item = null, onSaved })
               />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="budget-actual">Actual (USD)</Label>
+              <Label htmlFor="budget-actual">Actual (PHP)</Label>
               <Input
                 id="budget-actual"
                 name="actual"
@@ -196,7 +196,7 @@ export default function BudgetTable({
   }
 
   function exportBudgetCsv() {
-    const header = ['Line', 'Category', 'Planned (USD)', 'Actual (USD)', 'Variance (USD)', 'Paid', 'Notes'];
+    const header = ['Line', 'Category', 'Planned (PHP)', 'Actual (PHP)', 'Variance (PHP)', 'Paid', 'Notes'];
     const rows = items.map((item) => [
       item.label,
       item.category,

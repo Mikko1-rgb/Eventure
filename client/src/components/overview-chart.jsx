@@ -57,8 +57,8 @@ function truncateLabel(title, maxChars = 15) {
 
 function formatAxisTick(value, mode) {
   if (mode === 'budget') {
-    if (value === 0) return '$0';
-    return `$${compact(value / 100)}`;
+    if (value === 0) return '₱0';
+    return `₱${compact(value / 100)}`;
   }
   return compact(value);
 }
@@ -166,7 +166,7 @@ export function OverviewChart({ events = [] }) {
 
   // Responsive SVG geometry with generous spacing and horizontal scroll for dense workspaces.
   const height = 276;
-  const pad = { top: 20, right: 16, bottom: 44, left: 50 };
+  const pad = { top: 20, right: 16, bottom: 44, left: 56 };
   const innerH = height - pad.top - pad.bottom;
   const slotWidth = Math.max(96, Math.min(138, visibleEvents.length > 0 ? 640 / visibleEvents.length : 120));
   const width = Math.max(580, pad.left + pad.right + visibleEvents.length * slotWidth);

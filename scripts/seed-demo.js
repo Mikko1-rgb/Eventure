@@ -6,24 +6,34 @@ import { ticketCode } from '../src/lib.js';
 const DEMO_ADMIN = {
   email: 'demo@eventure.app',
   password: 'Eventure2026!',
-  fullName: 'Alex Rivera (Demo Organizer)',
+  fullName: 'Miguel Santos (Demo Organizer)',
   role: 'admin',
 };
 
 const DEMO_STAFF = {
   email: 'staff@eventure.app',
   password: 'Eventure2026!',
-  fullName: 'Sam Chen (Door Staff)',
+  fullName: 'Bea Villanueva (Door Staff)',
   role: 'staff',
 };
 
 const DEMO_SLUGS = [
+  'manila-devfest-live',
+  'cebu-design-systems-lab',
+  'tunog-at-tanghalan-summit',
+  'manila-bay-hardware-expo',
+  'escolta-creators-showcase',
+];
+
+const LEGACY_DEMO_SLUGS = [
   'eventure-devfest-live',
   'design-systems-lab',
   'signal-and-noise-summit',
   'harbor-hardware-expo',
   'autumn-creators-showcase',
 ];
+
+const LEGACY_DEMO_VENUES = ['The Foundry Hall', 'Studio Kestrel', 'Pier 9 Pavilion'];
 
 const DEMO_TICKET_CODES = {
   liveReadyToScan: 'EVT-DEMO2026',
@@ -32,26 +42,26 @@ const DEMO_TICKET_CODES = {
 };
 
 const NAMES = [
-  ['Maya Okonkwo', 'maya.okonkwo@demo.eventure.app', 'Northwind Studio'],
-  ['Theo Marchetti', 'theo.marchetti@demo.eventure.app', 'Kettle & Co'],
-  ['Priya Raghunathan', 'priya.r@demo.eventure.app', 'Loom Analytics'],
-  ['Jonas Weber', 'jonas.weber@demo.eventure.app', 'Signalcraft'],
-  ['Amara Bello', 'amara.bello@demo.eventure.app', 'Fieldwork'],
-  ['Lucas Ferreira', 'lucas.ferreira@demo.eventure.app', 'Pier Nine'],
-  ['Hana Takahashi', 'hana.t@demo.eventure.app', 'Studio Kestrel'],
-  ['Elliot Nakamura', 'elliot.n@demo.eventure.app', 'Half Light'],
-  ['Sofia Lindqvist', 'sofia.l@demo.eventure.app', 'Form & Field'],
-  ['Marcus Adeyemi', 'marcus.a@demo.eventure.app', 'Bridgehouse'],
-  ['Ines Duarte', 'ines.duarte@demo.eventure.app', 'Palma Press'],
-  ['Rafael Ortiz', 'rafael.ortiz@demo.eventure.app', 'Kite Logistics'],
-  ['Nina Kowalski', 'nina.k@demo.eventure.app', 'Threadbare'],
-  ['Owen Gallagher', 'owen.g@demo.eventure.app', 'Signalcraft'],
-  ['Yuki Mori', 'yuki.mori@demo.eventure.app', 'Mori Type'],
-  ['Clara Jensen', 'clara.jensen@demo.eventure.app', 'Northwind Studio'],
-  ['Dev Patel', 'dev.patel@demo.eventure.app', 'Loom Analytics'],
-  ['Aisha Karim', 'aisha.karim@demo.eventure.app', 'Open Circle'],
-  ['Tomas Novak', 'tomas.novak@demo.eventure.app', 'Groundwork'],
-  ['Lena Fischer', 'lena.fischer@demo.eventure.app', 'Kettle & Co'],
+  ['Marco Reyes', 'marco.reyes@demo.eventure.app', 'BayanTech Labs'],
+  ['Camille Bautista', 'camille.bautista@demo.eventure.app', 'Kape & Code Studio'],
+  ['Paolo Mendoza', 'paolo.mendoza@demo.eventure.app', 'Tala Analytics PH'],
+  ['Trisha Aquino', 'trisha.aquino@demo.eventure.app', 'Silangan Creative'],
+  ['Rafael Villanueva', 'rafael.v@demo.eventure.app', 'Likha Works'],
+  ['Bianca Dela Cruz', 'bianca.delacruz@demo.eventure.app', 'BGC Foundry'],
+  ['Lorenzo Navarro', 'lorenzo.n@demo.eventure.app', 'Sugbo Digital'],
+  ['Andrea Lim', 'andrea.lim@demo.eventure.app', 'Manila Type Collective'],
+  ['Gabriel Tan', 'gabriel.tan@demo.eventure.app', 'PinoyCloud Systems'],
+  ['Katrina Soriano', 'katrina.s@demo.eventure.app', 'Escolta Press'],
+  ['Miguel Castro', 'miguel.castro@demo.eventure.app', 'Lakbay Logistics'],
+  ['Patricia Go', 'patricia.go@demo.eventure.app', 'Hiraya Design Co.'],
+  ['Joshua Ramos', 'joshua.ramos@demo.eventure.app', 'Alon Audio Labs'],
+  ['Clarisse Ocampo', 'clarisse.o@demo.eventure.app', 'Silangan Creative'],
+  ['Daniel Mercado', 'daniel.mercado@demo.eventure.app', 'Tala Analytics PH'],
+  ['Sofia Pangilinan', 'sofia.p@demo.eventure.app', 'BayanTech Labs'],
+  ['Carlo Torres', 'carlo.torres@demo.eventure.app', 'Davao Makers Guild'],
+  ['Mikaela Ong', 'mikaela.ong@demo.eventure.app', 'Kape & Code Studio'],
+  ['Andres Pascual', 'andres.p@demo.eventure.app', 'Maynila Labs'],
+  ['Isabelle Flores', 'isabelle.flores@demo.eventure.app', 'Hiraya Design Co.'],
 ];
 
 const TICKET_MIX = ['general', 'general', 'general', 'vip', 'student', 'speaker', 'press', 'staff'];
@@ -80,7 +90,31 @@ async function upsertUser({ email, password, fullName, role }) {
 
 async function ensureVenue(spec) {
   const { rows: existing } = await query('select * from venues where lower(name) = lower($1) limit 1', [spec.name]);
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    const { rows: updated } = await query(
+      `update venues
+          set address = $2,
+              city = $3,
+              capacity = $4,
+              contact_name = $5,
+              contact_phone = $6,
+              hourly_rate_cents = $7,
+              notes = $8
+        where id = $1
+        returning *`,
+      [
+        existing[0].id,
+        spec.address,
+        spec.city,
+        spec.capacity,
+        spec.contactName,
+        spec.contactPhone,
+        spec.rate,
+        spec.notes,
+      ],
+    );
+    return updated[0];
+  }
   const { rows } = await query(
     `insert into venues (name, address, city, capacity, contact_name, contact_phone, hourly_rate_cents, notes)
      values ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -104,43 +138,49 @@ async function main() {
   const staff = await upsertUser(DEMO_STAFF);
 
   // Remove only previous demo events (by slug) so personal/custom workspace data stays untouched.
-  await query('delete from events where slug = any($1::text[])', [DEMO_SLUGS]);
+  await query('delete from events where slug = any($1::text[])', [[...DEMO_SLUGS, ...LEGACY_DEMO_SLUGS]]);
   await query('delete from notifications where user_id = any($1::uuid[])', [[organizer.id, staff.id]]);
+  await query(
+    `delete from venues v
+      where v.name = any($1::text[])
+        and not exists (select 1 from events e where e.venue_id = v.id)`,
+    [LEGACY_DEMO_VENUES],
+  );
 
   const venues = {};
   const venueSpecs = [
     {
-      key: 'foundry',
-      name: 'The Foundry Hall',
-      address: '221 SE Ash St',
-      city: 'Portland, OR',
+      key: 'whitespace',
+      name: 'Whitespace Manila',
+      address: '2314 Chino Roces Ave Ext',
+      city: 'Makati, Metro Manila',
       capacity: 300,
-      contactName: 'Dana Whitcombe',
-      contactPhone: '+1 503 555 0141',
-      rate: 48000,
-      notes: 'Main hall + mezzanine. Loading dock on north side.',
+      contactName: 'Clarissa Mendoza',
+      contactPhone: '+63 917 842 1904',
+      rate: 9500000,
+      notes: 'Main hall + lobby lounge. Service elevator and loading bay along Chino Roces.',
     },
     {
-      key: 'kestrel',
-      name: 'Studio Kestrel',
-      address: '14 Kestrel Lane',
-      city: 'Austin, TX',
+      key: 'sugbo',
+      name: 'Sugbo Design Lab',
+      address: '8F Mabuhay Tower, Cebu IT Park',
+      city: 'Cebu City, Cebu',
       capacity: 40,
-      contactName: 'Hana Takahashi',
-      contactPhone: '+1 512 555 0192',
-      rate: 16000,
-      notes: 'Hands-on workshop lab with 24 studio workstations.',
+      contactName: 'Tricia Navarro',
+      contactPhone: '+63 917 318 7720',
+      rate: 2800000,
+      notes: 'Hands-on workshop lab with 24 studio workstations and fiber internet.',
     },
     {
-      key: 'pier9',
-      name: 'Pier 9 Pavilion',
-      address: 'Pier 9, Embarcadero',
-      city: 'San Francisco, CA',
+      key: 'manilaBay',
+      name: 'Manila Bay Pavilion',
+      address: 'Seaside Blvd, Mall of Asia Complex',
+      city: 'Pasay, Metro Manila',
       capacity: 750,
       contactName: 'Renata Cruz',
-      contactPhone: '+1 415 555 0177',
-      rate: 72000,
-      notes: 'Waterfront convention pavilion with dual rigging bays.',
+      contactPhone: '+63 917 609 4412',
+      rate: 18500000,
+      notes: 'Bayfront convention pavilion with dual rigging bays and backup genset.',
     },
   ];
 
@@ -154,13 +194,13 @@ async function main() {
 
   const eventSpecs = [
     {
-      title: 'Eventure DevFest Live',
-      slug: 'eventure-devfest-live',
-      summary: 'Live developer showcase, lightning demos, and hands-on architecture clinics happening right now.',
+      title: 'Manila DevFest Live',
+      slug: 'manila-devfest-live',
+      summary: 'Live developer showcase, lightning demos, and hands-on architecture clinics happening right now in Makati.',
       description:
-        'Doors are open! Show your QR code at the front desk for instant entry. Main stage keynotes run all afternoon with live Q&A.',
+        'Doors are open! Show your QR code at the front desk for instant entry. Main stage keynotes run all afternoon with live Q&A and kapeng barako on tap.',
       category: 'conference',
-      venue: venues.foundry.id,
+      venue: venues.whitespace.id,
       startsAt: liveStart,
       endsAt: liveEnd,
       capacity: 220,
@@ -171,16 +211,16 @@ async function main() {
         {
           name: 'Jordan Reyes',
           email: 'jordan.reyes@demo.eventure.app',
-          company: 'Acme Cloud',
+          company: 'PinoyCloud Systems',
           ticketType: 'vip',
           status: 'confirmed',
           ticketCode: DEMO_TICKET_CODES.liveReadyToScan,
           checkedIn: false,
         },
         {
-          name: 'Elena Park',
-          email: 'elena.park@demo.eventure.app',
-          company: 'Signalcraft',
+          name: 'Elena Soriano',
+          email: 'elena.soriano@demo.eventure.app',
+          company: 'Tala Analytics PH',
           ticketType: 'speaker',
           status: 'confirmed',
           ticketCode: DEMO_TICKET_CODES.liveVipWalkIn,
@@ -188,21 +228,21 @@ async function main() {
         },
       ],
       sessions: [
-        ['Doors & coffee', new Date(liveStart.getTime()), new Date(liveStart.getTime() + 45 * 60000), 'Main Foyer', null, 220, 'Badge pickup & coffee station'],
-        ['Opening keynote: Zero-friction event ops', new Date(liveStart.getTime() + 60 * 60000), new Date(liveStart.getTime() + 120 * 60000), 'Main Stage', 'Priya Raghunathan', 220, 'Check wireless lavalier 10 min early'],
-        ['Realtime architecture clinic', new Date(liveStart.getTime() + 150 * 60000), new Date(liveStart.getTime() + 225 * 60000), 'Studio B', 'Jonas Weber', 80, 'Whiteboard + HDMI adapter ready'],
-        ['Hackathon finals & awards', new Date(liveStart.getTime() + 260 * 60000), new Date(liveStart.getTime() + 330 * 60000), 'Main Stage', 'Alex Rivera', 220, 'Confirm stage timer display'],
+        ['Doors & Kapeng Barako', new Date(liveStart.getTime()), new Date(liveStart.getTime() + 45 * 60000), 'Main Lobby', null, 220, 'Badge pickup & Batangas coffee station'],
+        ['Opening keynote: Zero-friction event ops', new Date(liveStart.getTime() + 60 * 60000), new Date(liveStart.getTime() + 120 * 60000), 'Main Hall', 'Paolo Mendoza', 220, 'Check wireless lavalier 10 min early'],
+        ['Realtime architecture clinic', new Date(liveStart.getTime() + 150 * 60000), new Date(liveStart.getTime() + 225 * 60000), 'Studio B', 'Trisha Aquino', 80, 'Whiteboard + HDMI adapter ready'],
+        ['Hackathon finals & awards', new Date(liveStart.getTime() + 260 * 60000), new Date(liveStart.getTime() + 330 * 60000), 'Main Hall', 'Miguel Santos', 220, 'Confirm stage timer display'],
       ],
       budget: [
-        ['Main hall hire', 'venue', 480000, 480000, true, 'Paid via wire'],
-        ['AV & live streaming rig', 'av', 360000, 395000, true, 'Added backup encoder'],
-        ['Barista & lunch catering', 'catering', 520000, 490000, false, 'Invoice #DEV-204 due Friday'],
-        ['Door staff & signage', 'staffing', 180000, 175000, true, '4 door coordinators'],
+        ['Whitespace Manila hall hire', 'venue', 9500000, 9500000, true, 'Settled via BPI transfer'],
+        ['LED wall, AV & livestream rig', 'av', 8500000, 9850000, true, 'Added backup Starlink & encoder'],
+        ['Barista & lunch catering (220 pax)', 'catering', 13200000, 12400000, false, 'SOA #MNL-204 due Friday'],
+        ['Door crew & directional signage', 'staffing', 4200000, 4000000, true, '4 check-in coordinators'],
       ],
       announcements: [
         {
           audience: 'confirmed',
-          title: 'Doors are open — use the Ash St entrance',
+          title: 'Doors are open — use the Chino Roces entrance',
           body: 'Have your QR code ready on your phone for 1-second express check-in.',
           kind: 'info',
           recipientCount: 184,
@@ -211,13 +251,13 @@ async function main() {
       ],
     },
     {
-      title: 'Design Systems Lab',
-      slug: 'design-systems-lab',
-      summary: 'Intensive hands-on workshop on tokens, motion budgets, and accessible component libraries.',
+      title: 'Cebu Design Systems Lab',
+      slug: 'cebu-design-systems-lab',
+      summary: 'Intensive hands-on workshop on tokens, motion budgets, and accessible component libraries in Cebu IT Park.',
       description:
         'Small-group studio session capped at 24 seats so every attendee gets direct critique. Currently full — join the waitlist to move up automatically if a seat opens.',
       category: 'workshop',
-      venue: venues.kestrel.id,
+      venue: venues.sugbo.id,
       startsAt: at(4, 10, 0),
       endsAt: at(4, 16, 30),
       capacity: 24,
@@ -226,9 +266,9 @@ async function main() {
       plan: { confirmed: 24, checkedIn: 0, waitlisted: 5 },
       specialGuests: [
         {
-          name: 'Devon Brooks',
-          email: 'devon.brooks@demo.eventure.app',
-          company: 'Form & Field',
+          name: 'Devon Alvarez',
+          email: 'devon.alvarez@demo.eventure.app',
+          company: 'Sugbo Digital',
           ticketType: 'general',
           status: 'waitlisted',
           ticketCode: DEMO_TICKET_CODES.waitlistLead,
@@ -236,24 +276,24 @@ async function main() {
         },
       ],
       sessions: [
-        ['Token architecture & themes', at(4, 10, 0), at(4, 12, 0), 'Workroom A', 'Hana Takahashi', 24, 'Share Figma token starter kit'],
-        ['Micro-interactions & motion budgets', at(4, 13, 30), at(4, 15, 30), 'Workroom A', 'Sofia Lindqvist', 24, 'Test prefers-reduced-motion live'],
+        ['Token architecture & themes', at(4, 10, 0), at(4, 12, 0), 'Workroom A', 'Tricia Navarro', 24, 'Share Figma token starter kit'],
+        ['Micro-interactions & motion budgets', at(4, 13, 30), at(4, 15, 30), 'Workroom A', 'Patricia Go', 24, 'Test prefers-reduced-motion live'],
       ],
       budget: [
-        ['Studio Kestrel day booking', 'venue', 160000, 160000, true, null],
-        ['Workshop kits & catering', 'catering', 95000, 92000, false, 'Final headcount confirmed'],
-        ['Lead facilitator honorarium', 'staffing', 120000, 120000, true, null],
+        ['Sugbo Design Lab day booking', 'venue', 2800000, 2800000, true, null],
+        ['Workshop kits & merienda catering', 'catering', 2400000, 2280000, false, 'Final headcount confirmed'],
+        ['Lead facilitator honorarium', 'staffing', 3500000, 3500000, true, null],
       ],
       announcements: [],
     },
     {
-      title: 'Signal & Noise Summit',
-      slug: 'signal-and-noise-summit',
-      summary: 'Two days on live production craft, spatial sound, and stage engineering.',
+      title: 'Tunog at Tanghalan Summit',
+      slug: 'tunog-at-tanghalan-summit',
+      summary: 'Two days on live production craft, spatial sound, and stage engineering along Manila Bay.',
       description:
-        'Open for public RSVP! Six tracks, forty talks, and live hardware demos on the pier floor. Invite guests directly or browse the public directory.',
+        'Open for public RSVP! Six tracks, forty talks, and live audio hardware demos on the pavilion floor. Invite guests directly or browse the public directory.',
       category: 'conference',
-      venue: venues.pier9.id,
+      venue: venues.manilaBay.id,
       startsAt: at(11, 9, 0),
       endsAt: at(12, 18, 0),
       capacity: 320,
@@ -262,20 +302,20 @@ async function main() {
       plan: { confirmed: 196, checkedIn: 0, waitlisted: 0 },
       specialGuests: [],
       sessions: [
-        ['Rigging without fear', at(11, 9, 30), at(11, 10, 45), 'Main Pavilion', 'Dana Whitcombe', 320, 'Confirm 800kg load test cert'],
-        ['Mixing for rooms you cannot see', at(11, 11, 30), at(11, 12, 45), 'Bay 2', 'Lena Fischer', 120, null],
-        ['Closing panel: what we owe the audience', at(12, 16, 0), at(12, 17, 15), 'Main Pavilion', 'Yuki Mori', 320, '4 handheld mics'],
+        ['Rigging without fear', at(11, 9, 30), at(11, 10, 45), 'Main Pavilion', 'Clarissa Mendoza', 320, 'Confirm 800kg load test cert'],
+        ['Mixing for rooms you cannot see', at(11, 11, 30), at(11, 12, 45), 'Bay 2', 'Joshua Ramos', 120, null],
+        ['Closing panel: what we owe the audience', at(12, 16, 0), at(12, 17, 15), 'Main Pavilion', 'Andrea Lim', 320, '4 handheld mics'],
       ],
       budget: [
-        ['Pier 9 two-day rental', 'venue', 720000, 720000, true, null],
-        ['PA & backline hire', 'av', 580000, 710000, true, 'Upgraded line array — over estimate'],
-        ['Catering, 320 covers', 'catering', 960000, 915000, false, '50% deposit pending'],
-        ['Print & wayfinding', 'marketing', 160000, 145000, true, null],
+        ['Manila Bay Pavilion two-day rental', 'venue', 37000000, 37000000, true, null],
+        ['Line array PA & backline hire', 'av', 16500000, 21000000, true, 'Upgraded line array — over estimate'],
+        ['Catering, 320 pax (2 days)', 'catering', 28800000, 27200000, false, '50% down payment pending'],
+        ['Print, lanyards & wayfinding', 'marketing', 4800000, 4350000, true, null],
       ],
       announcements: [
         {
           audience: 'confirmed',
-          title: 'Full schedule & room map now live',
+          title: 'Full schedule & pavilion map now live',
           body: 'Check the invitation page to download the calendar file and preview all sessions.',
           kind: 'success',
           recipientCount: 196,
@@ -284,12 +324,12 @@ async function main() {
       ],
     },
     {
-      title: 'Harbor Hardware Expo',
-      slug: 'harbor-hardware-expo',
-      summary: 'Waterfront trade floor for independent hardware makers and robotics teams.',
-      description: 'Currently in planning draft. Publish when exhibitor booths and venue hold are finalized.',
+      title: 'Manila Bay Hardware Expo',
+      slug: 'manila-bay-hardware-expo',
+      summary: 'Bayfront trade floor for Philippine hardware makers, IoT builders, and university robotics teams.',
+      description: 'Currently in planning draft. Publish when exhibitor booths and venue pencil booking are finalized.',
       category: 'expo',
-      venue: venues.pier9.id,
+      venue: venues.manilaBay.id,
       startsAt: at(28, 10, 0),
       endsAt: at(29, 18, 0),
       capacity: 500,
@@ -298,21 +338,21 @@ async function main() {
       plan: { confirmed: 0, checkedIn: 0, waitlisted: 0 },
       specialGuests: [],
       sessions: [
-        ['Exhibitor load-in & safety check', at(28, 8, 0), at(28, 9, 30), 'Loading Bay', null, 80, 'Confirm forklift schedule'],
+        ['Exhibitor ingress & safety check', at(28, 8, 0), at(28, 9, 30), 'Loading Bay', null, 80, 'Confirm cargo elevator schedule'],
       ],
       budget: [
-        ['Venue hold deposit', 'venue', 450000, 150000, false, 'Hold expires in 14 days'],
-        ['Booth power distribution', 'logistics', 280000, 0, false, 'Awaiting vendor quote'],
+        ['Venue pencil booking deposit', 'venue', 15000000, 5000000, false, 'Hold expires in 14 days'],
+        ['Booth power & genset distribution', 'logistics', 9500000, 0, false, 'Awaiting vendor quotation'],
       ],
       announcements: [],
     },
     {
-      title: 'Autumn Creators Showcase',
-      slug: 'autumn-creators-showcase',
-      summary: 'Evening exhibition of independent type, risograph zines, and interactive installations.',
+      title: 'Escolta Creators Showcase',
+      slug: 'escolta-creators-showcase',
+      summary: 'Evening exhibition of independent Filipino type, risograph zines, and interactive installations.',
       description: 'Completed showcase kept on file for historical turnout and budget benchmarks.',
       category: 'festival',
-      venue: venues.foundry.id,
+      venue: venues.whitespace.id,
       startsAt: at(-18, 17, 0),
       endsAt: at(-18, 22, 0),
       capacity: 180,
@@ -322,12 +362,12 @@ async function main() {
       specialGuests: [],
       sessions: [
         ['Exhibition doors', at(-18, 17, 0), at(-18, 18, 0), 'Main Hall', null, 180, null],
-        ['Artist lightning talks', at(-18, 19, 0), at(-18, 20, 30), 'Main Hall', 'Ines Duarte', 180, null],
+        ['Artist lightning talks', at(-18, 19, 0), at(-18, 20, 30), 'Main Hall', 'Katrina Soriano', 180, null],
       ],
       budget: [
-        ['Venue rental', 'venue', 240000, 240000, true, null],
-        ['Refreshments & bar', 'catering', 210000, 198000, true, null],
-        ['Lighting & signage', 'marketing', 90000, 86000, true, null],
+        ['Venue rental', 'venue', 6500000, 6500000, true, null],
+        ['Merienda & craft drinks bar', 'catering', 5800000, 5450000, true, null],
+        ['Lighting & exhibition signage', 'marketing', 2800000, 2650000, true, null],
       ],
       announcements: [],
     },
@@ -453,25 +493,25 @@ async function main() {
   await query(
     `insert into notifications (user_id, event_id, title, body, kind, created_at)
      values
-       ($1, $2, 'Eventure DevFest Live is underway', '128 of 184 confirmed guests have already checked in at The Foundry Hall.', 'success', now() - interval '12 minutes'),
-       ($1, $3, 'Design Systems Lab is full (6 waitlisted)', '24/24 seats taken. Raise capacity or duplicate the workshop to capture waitlist demand.', 'warning', now() - interval '48 minutes'),
-       ($1, $4, 'Signal & Noise AV spend over plan', 'PA & backline hire landed $1,300 over initial estimate.', 'alert', now() - interval '3 hours'),
-       ($1, $5, 'Harbor Hardware Expo is still a draft', 'Publish the event to open public RSVPs and share the invite QR.', 'info', now() - interval '6 hours')`,
+       ($1, $2, 'Manila DevFest Live is underway', '128 of 184 confirmed guests have already checked in at Whitespace Manila.', 'success', now() - interval '12 minutes'),
+       ($1, $3, 'Cebu Design Systems Lab is full (6 waitlisted)', '24/24 seats taken. Raise capacity or duplicate the workshop to capture waitlist demand.', 'warning', now() - interval '48 minutes'),
+       ($1, $4, 'Tunog at Tanghalan AV spend over plan', 'Line array PA & backline hire landed ₱45,000 over initial estimate.', 'alert', now() - interval '3 hours'),
+       ($1, $5, 'Manila Bay Hardware Expo is still a draft', 'Publish the event to open public RSVPs and share the invite QR.', 'info', now() - interval '6 hours')`,
     [
       organizer.id,
-      createdEvents['eventure-devfest-live'].id,
-      createdEvents['design-systems-lab'].id,
-      createdEvents['signal-and-noise-summit'].id,
-      createdEvents['harbor-hardware-expo'].id,
+      createdEvents['manila-devfest-live'].id,
+      createdEvents['cebu-design-systems-lab'].id,
+      createdEvents['tunog-at-tanghalan-summit'].id,
+      createdEvents['manila-bay-hardware-expo'].id,
     ],
   );
 
-  console.log('\nDemo workspace ready! (Your existing personal accounts & custom events were preserved.)\n');
+  console.log('\nPhilippine demo workspace ready! (Your existing personal accounts & custom events were preserved.)\n');
   console.log(`  Organizer (admin): ${DEMO_ADMIN.email} / ${DEMO_ADMIN.password}`);
   console.log(`  Door Crew (staff): ${DEMO_STAFF.email} / ${DEMO_STAFF.password}`);
   console.log(`  Ready-to-scan live ticket: ${DEMO_TICKET_CODES.liveReadyToScan} (Jordan Reyes — VIP)`);
-  console.log(`  Second live ticket:        ${DEMO_TICKET_CODES.liveVipWalkIn} (Elena Park — Speaker)`);
-  console.log(`  Waitlisted ticket:         ${DEMO_TICKET_CODES.waitlistLead} (Devon Brooks — Design Systems Lab)`);
+  console.log(`  Second live ticket:        ${DEMO_TICKET_CODES.liveVipWalkIn} (Elena Soriano — Speaker)`);
+  console.log(`  Waitlisted ticket:         ${DEMO_TICKET_CODES.waitlistLead} (Devon Alvarez — Cebu Design Systems Lab)`);
   console.log('\nRun `npm run seed:demo` anytime before your presentation to reset demo dates & tickets.\n');
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarDays, QrCode, Wallet } from 'lucide-react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, CalendarDays, QrCode, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -66,6 +66,7 @@ export default function SignInPage() {
   const [pending, setPending] = useState(false);
   const setup = useApi('/api/auth/setup');
   const canRegister = Boolean(setup.data?.open);
+  const hasDemoAccount = Boolean(setup.data?.demoAccountAvailable);
 
   if (user) return <Navigate to={next ?? '/app'} replace />;
 
@@ -176,13 +177,15 @@ export default function SignInPage() {
                   </Button>
                 </form>
 
-                <button
-                  type="button"
-                  onClick={fillDemo}
-                  className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
-                >
-                  Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
-                </button>
+                {hasDemoAccount && (
+                  <button
+                    type="button"
+                    onClick={fillDemo}
+                    className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
+                  >
+                    Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
+                  </button>
+                )}
               </TabsContent>
 
               <TabsContent value="signup" className="mt-5">
@@ -235,19 +238,31 @@ export default function SignInPage() {
                 </Button>
               </form>
 
-              <button
-                type="button"
-                onClick={fillDemo}
-                className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
-              >
-                Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
-              </button>
+              {hasDemoAccount && (
+                <button
+                  type="button"
+                  onClick={fillDemo}
+                  className="mt-4 w-full rounded-md border border-dashed border-rule-strong px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-cobalt hover:text-cobalt"
+                >
+                  Seeded demo · <span className="font-medium">{DEMO.email}</span> / {DEMO.password} — click to fill
+                </button>
+              )}
 
               <p className="mt-4 text-xs text-muted-foreground">
                 Public signup is closed. Ask an organizer to add your account from the Team page.
               </p>
             </div>
           )}
+
+          <div className="mt-6 border-t pt-4">
+            <Link
+              to="/discover"
+              className="group inline-flex items-center gap-1.5 text-xs font-medium text-cobalt hover:underline"
+            >
+              Looking for an event as a guest? Browse public events
+              <ArrowRight className="size-3.5 transition-transform duration-180 group-hover:translate-x-0.5" />
+            </Link>
+          </div>
 
           {error && (
             <Alert variant="destructive" className="mt-4">

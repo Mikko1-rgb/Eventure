@@ -14,9 +14,10 @@ import { cn } from '@/lib/utils';
 
 const STARTERS = [
   'What is next on the calendar?',
-  'How is turnout looking?',
+  'Who is speaking on the agenda?',
+  'Which events have a waitlist?',
+  'Which invoices are unpaid?',
   'Where is the budget over plan?',
-  'Which event is filling fastest?',
 ];
 
 export default function AssistantPage() {
@@ -103,8 +104,25 @@ export default function AssistantPage() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold">Evie · Ask the desk</h2>
-                <Badge variant={pending ? 'apricot' : justReplied ? 'press' : 'outline'} className="hover-pill">
-                  {pending ? 'Thinking…' : justReplied ? 'Answered' : 'Gemini when configured'}
+                <Badge
+                  variant={
+                    pending
+                      ? 'apricot'
+                      : justReplied
+                        ? 'press'
+                        : recommendations.data?.geminiConfigured
+                          ? 'primary'
+                          : 'outline'
+                  }
+                  className="hover-pill"
+                >
+                  {pending
+                    ? 'Thinking…'
+                    : justReplied
+                      ? 'Answered'
+                      : recommendations.data?.geminiConfigured
+                        ? 'Gemini live'
+                        : 'Built-in engine'}
                 </Badge>
               </div>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{statusLine}</p>

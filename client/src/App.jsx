@@ -9,6 +9,7 @@ import SignInPage from './pages/sign-in.jsx';
 const AssistantPage = lazy(() => import('./pages/assistant.jsx'));
 const AttendeesPage = lazy(() => import('./pages/attendees.jsx'));
 const DeskPage = lazy(() => import('./pages/desk.jsx'));
+const DiscoverPage = lazy(() => import('./pages/discover.jsx'));
 const EventDetailPage = lazy(() => import('./pages/event-detail.jsx'));
 const EventsPage = lazy(() => import('./pages/events.jsx'));
 const HomePage = lazy(() => import('./pages/home.jsx'));
@@ -58,6 +59,7 @@ export default function App() {
     <Suspense fallback={<Boot />}>
       <Routes>
         <Route path="/" element={<SignInPage />} />
+        <Route path="/discover" element={<DiscoverPage />} />
         <Route path="/invite/:slug" element={<PublicEventPage />} />
 
         <Route

@@ -219,7 +219,7 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
   const mode = req.body?.mode === 'entry' ? 'entry' : 'toggle';
 
   const { rows } = await query(
-    `select r.*, e.title as event_title from registrations r
+    `select r.*, e.title as event_title, e.status as event_status from registrations r
        join events e on e.id = r.event_id where upper(r.ticket_code) = $1`,
     [code],
   );
@@ -228,6 +228,7 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
   if (eventId && registration.event_id !== eventId) {
     throw httpError(400, `That ticket is for ${registration.event_title}, not this event`);
   }
+  if (registration.event_status === 'cancelled') throw httpError(400, 'This event was cancelled');
   if (registration.status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
   if (registration.status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
 
@@ -252,8 +253,13 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
 });
 
 router.post('/:id/checkin', requireUser('admin'), async (req, res) => {
-  const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
+  const { rows } = await query(
+    `select r.*, e.status as event_status from registrations r
+       join events e on e.id = r.event_id where r.id = $1`,
+    [req.params.id],
+  );
   if (!rows[0]) throw httpError(404, 'Attendee not found');
+  if (rows[0].event_status === 'cancelled') throw httpError(400, 'This event was cancelled');
   if (rows[0].status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
   if (rows[0].status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
   const result = await recordAttendance({ registration: rows[0], action: 'check_in', method: 'manual', userId: req.user.id });

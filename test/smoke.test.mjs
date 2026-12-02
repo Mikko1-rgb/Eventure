@@ -202,6 +202,16 @@ try {
   if (!ready) {
     console.log(appLog);
   } else {
+    const healthRes = await fetch(`${APP}/api/health`);
+    const healthData = await healthRes.json();
+    check('health endpoint confirms Postgres connectivity', healthRes.status === 200 && healthData?.ok === true && healthData?.db === 'up', healthData);
+    check(
+      'security headers are set without x-powered-by',
+      healthRes.headers.get('x-content-type-options') === 'nosniff'
+        && healthRes.headers.get('x-frame-options') === 'DENY'
+        && !healthRes.headers.get('x-powered-by'),
+    );
+
     console.log('\n[3] accounts');
     check('guarded /me is 401 when signed out', (await call('/api/auth/me')).status === 401);
     check('initial workspace setup is open', (await call('/api/auth/setup')).data?.open === true);
@@ -738,8 +748,78 @@ try {
       method: 'POST', cookie: owner.cookie, body: { message: 'What is our cost per guest?' },
     });
     check('assistant calculates cost per guest', perGuestChat.status === 200 && /\$[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
+    const speakerChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Who is speaking on the agenda?' },
+    });
+    check('assistant answers agenda speaker questions', speakerChat.status === 200 && /Opening keynote|Keynote|Opening/i.test(speakerChat.data.reply ?? ''), speakerChat.data);
+    const unpaidChat = await call('/api/assistant/chat', {
+      method: 'POST', cookie: owner.cookie, body: { message: 'Which invoices are unpaid?' },
+    });
+    check('assistant answers unpaid invoice questions', unpaidChat.status === 200 && /\$25|unpaid/i.test(unpaidChat.data.reply ?? ''), unpaidChat.data);
     const recs = await call('/api/assistant/recommendations', { cookie: staff.cookie });
-    check('recommendations endpoint responds with operational priorities', Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations', recs.data);
+    check(
+      'recommendations endpoint responds with operational priorities and gemini status',
+      Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations' && typeof recs.data?.geminiConfigured === 'boolean',
+      recs.data,
+    );
+
+    console.log('\n[9b] audit hardening checks');
+    check('invalid UUID returns 400 instead of 500', (await call('/api/events/not-a-uuid', { cookie: owner.cookie })).status === 400);
+
+    const publicDirectory = await call('/api/public/events');
+    check(
+      'public discovery lists published events without internal ids',
+      publicDirectory.status === 200
+        && Array.isArray(publicDirectory.data?.events)
+        && publicDirectory.data.events.some((item) => item.slug === event.data.event.slug)
+        && publicDirectory.data.events.every((item) => item.id === undefined),
+      publicDirectory.data,
+    );
+
+    check(
+      'manual waitlist promotion cannot exceed event capacity',
+      (await call(`/api/events/attendees/${waitingFour.data.attendee.id}`, {
+        method: 'PATCH', cookie: owner.cookie, body: { status: 'confirmed' },
+      })).status === 400,
+    );
+
+    const checkedInCancelAttempt = await call(`/api/registrations/scan`, {
+      method: 'POST', cookie: owner.cookie, body: { code: waitingFive.data.attendee.ticket_code, mode: 'entry' },
+    });
+    check('checked-in guest cannot self-cancel via public link',
+      checkedInCancelAttempt.status === 200
+        && (await call(`/api/public/events/${event.data.event.slug}/ticket/cancel`, {
+          method: 'POST',
+          body: { email: 'waiting-five@example.test', ticketCode: waitingFive.data.attendee.ticket_code },
+        })).status === 400,
+    );
+
+    const tempStaff = await call('/api/users', {
+      method: 'POST', cookie: owner.cookie,
+      body: { email: 'temp-crew@example.test', password: 'password123', fullName: 'Temp Crew', role: 'staff' },
+    });
+    check('organizer cannot delete own account 400', (await call(`/api/users/${owner.data.user.id}`, {
+      method: 'DELETE', cookie: owner.cookie,
+    })).status === 400);
+    check('organizer can remove a team member',
+      tempStaff.status === 201
+        && (await call(`/api/users/${tempStaff.data.user.id}`, {
+          method: 'DELETE', cookie: owner.cookie,
+        })).status === 200,
+    );
+
+    const cancelEventTest = await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'PATCH', cookie: owner.cookie, body: { status: 'cancelled' },
+    });
+    const cancelledPublic = await call(`/api/public/events/${staffEvent.data.event.slug}`);
+    check(
+      'cancelled event shows cancelled notice publicly with RSVP closed',
+      cancelEventTest.status === 200
+        && cancelledPublic.status === 200
+        && cancelledPublic.data.event?.status === 'cancelled'
+        && cancelledPublic.data.event?.registration_open === false,
+      cancelledPublic.data,
+    );
 
     console.log('\n[10] existing attendee access is disabled without deleting history');
     const linkedTicket = await call('/api/registrations', {

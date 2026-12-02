@@ -27,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { dateLong, dateTime, exportAttendeesCsv, money, range, statusLabel, statusTone, timeOnly, toInputDateTime } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 
 const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
@@ -488,7 +488,9 @@ export default function EventDetailPage() {
   const attendeeList = useApi(isOrganizerAccount ? `/api/events/${id}/attendees` : null);
 
   const requestedTab = searchParams.get('tab');
-  const allowedTabs = ['overview', 'schedule', 'budget', ...(isOrganizerAccount ? ['attendees', 'door'] : [])];
+  const allowedTabs = isOrganizerAccount
+    ? ['overview', 'schedule', 'attendees', 'budget', 'door']
+    : ['overview', 'schedule', 'budget'];
   const [tab, setTab] = useState(allowedTabs.includes(requestedTab) ? requestedTab : 'overview');
   const [editing, setEditing] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
@@ -498,6 +500,39 @@ export default function EventDetailPage() {
   const [announcing, setAnnouncing] = useState(false);
   const [showingInviteQr, setShowingInviteQr] = useState(false);
   const [search, setSearch] = useState('');
+
+  // Keep active tab synced when navigating via ?tab= links or switching events.
+  useEffect(() => {
+    const valid = isOrganizerAccount
+      ? ['overview', 'schedule', 'attendees', 'budget', 'door']
+      : ['overview', 'schedule', 'budget'];
+    setTab(valid.includes(requestedTab) ? requestedTab : 'overview');
+  }, [id, requestedTab, isOrganizerAccount]);
+
+  // Live-refresh KPI counts, attendance log, and attendee table on SSE events.
+  useAnalyticsStream({
+    enabled: isOrganizerAccount,
+    onCheckin: (entry) => {
+      if (entry?.eventId !== id) return;
+      detail.reload();
+      attendeeList.reload();
+    },
+    onSnapshot: (snapshot) => {
+      const updated = snapshot?.events?.find((item) => item.id === id);
+      const current = detail.data?.event;
+      if (!updated || !current) return;
+      if (
+        updated.registered !== current.registered ||
+        updated.checked_in !== current.checked_in ||
+        updated.waitlisted !== current.waitlisted ||
+        updated.budget_actual !== current.budget_actual ||
+        updated.status !== current.status
+      ) {
+        detail.reload();
+        attendeeList.reload();
+      }
+    },
+  });
 
   const event = detail.data?.event;
   const sessions = detail.data?.sessions ?? [];

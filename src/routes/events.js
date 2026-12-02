@@ -22,7 +22,7 @@ const EVENT_COLUMNS = `
   e.*,
   v.name as venue_name, v.city as venue_city, v.capacity as venue_capacity,
   (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-  (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
+  (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
   (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
   (select coalesce(sum(b.planned_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_planned,
   (select coalesce(sum(b.actual_cents), 0) from budget_items b where b.event_id = e.id)::int as budget_actual

@@ -65,4 +65,13 @@ router.patch('/:id/role', requireUser('admin'), requireAdminOnly, async (req, re
   res.json({ user: rows[0] });
 });
 
+router.delete('/:id', requireUser('admin'), requireAdminOnly, async (req, res) => {
+  if (req.params.id === req.user.id) {
+    throw httpError(400, 'You cannot remove your own account');
+  }
+  const { rowCount } = await query("delete from users where id = $1 and role in ('admin', 'staff')", [req.params.id]);
+  if (rowCount === 0) throw httpError(404, 'Account not found');
+  res.json({ ok: true });
+});
+
 export default router;

@@ -203,7 +203,7 @@ export async function updateRegistration(registrationId, body = {}) {
     const { rows: lookupRows } = await client.query('select event_id from registrations where id = $1', [registrationId]);
     if (!lookupRows[0]) throw httpError(404, 'Attendee not found');
 
-    const { rows: eventRows } = await client.query('select id, title from events where id = $1 for update', [
+    const { rows: eventRows } = await client.query('select id, title, capacity, status from events where id = $1 for update', [
       lookupRows[0].event_id,
     ]);
     const event = eventRows[0];
@@ -213,6 +213,22 @@ export async function updateRegistration(registrationId, body = {}) {
     ]);
     const previous = existingRows[0];
     if (!previous) throw httpError(404, 'Attendee not found');
+
+    const heldSeat = previous.status === 'confirmed' || previous.status === 'pending';
+    const nextStatus = status ?? previous.status;
+    const claimingSeat = !heldSeat && (nextStatus === 'confirmed' || nextStatus === 'pending');
+
+    if (claimingSeat) {
+      if (event?.status === 'cancelled') throw httpError(400, 'This event was cancelled');
+      const { rows: countRows } = await client.query(
+        `select count(*)::int as taken from registrations
+          where event_id = $1 and status in ('confirmed', 'pending')`,
+        [previous.event_id],
+      );
+      if (countRows[0].taken >= event.capacity) {
+        throw httpError(400, 'Event is at capacity — increase capacity or cancel another seat first');
+      }
+    }
 
     let updated;
     try {
@@ -232,7 +248,6 @@ export async function updateRegistration(registrationId, body = {}) {
       throw err;
     }
 
-    const heldSeat = previous.status === 'confirmed' || previous.status === 'pending';
     const releasedSeat = updated.status === 'waitlisted' || updated.status === 'cancelled';
     const promoted = heldSeat && releasedSeat ? await promoteNextWaitlisted(client, previous.event_id, registrationId) : null;
 

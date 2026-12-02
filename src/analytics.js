@@ -15,7 +15,7 @@ export async function analyticsSnapshot() {
         (select coalesce(sum(capacity), 0) from events where status <> 'cancelled')::int as capacity,
         (select count(*) from registrations where status <> 'cancelled')::int as registrations,
         (select count(*) from registrations where status in ('confirmed', 'pending'))::int as confirmed,
-        (select count(*) from registrations where checked_in_at is not null)::int as checked_in,
+        (select count(*) from registrations where checked_in_at is not null and status <> 'cancelled')::int as checked_in,
         (select count(*) from registrations where status = 'waitlisted')::int as waitlisted,
         (select count(*) from venues)::int as venues,
         (select coalesce(sum(planned_cents), 0) from budget_items)::int as budget_planned,
@@ -52,7 +52,7 @@ export async function analyticsSnapshot() {
         v.name as venue_name,
         (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
         (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as confirmed,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
         (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted
       from events e left join venues v on v.id = e.venue_id
       where e.status in ('published', 'live') and e.ends_at > now() - interval '1 day'

@@ -28,10 +28,65 @@ export function useApi(path) {
   return { ...state, reload: () => setTick((value) => value + 1) };
 }
 
-// One EventSource per dashboard. Every write on the server publishes a fresh
-// snapshot down this stream, which is what makes the numbers live.
-export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification }) {
-  const [connected, setConnected] = useState(false);
+// One shared EventSource per browser tab across NotificationBell, Dashboard,
+// Door Desk, and Event Detail — reference-counted so it closes cleanly on exit.
+const subscribers = new Set();
+let sharedSource = null;
+let sharedConnected = false;
+
+function readFrame(event) {
+  try {
+    return JSON.parse(event.data);
+  } catch {
+    return null;
+  }
+}
+
+function notifyConnection(next) {
+  sharedConnected = next;
+  for (const subscriber of subscribers) {
+    subscriber.setConnected(next);
+  }
+}
+
+function ensureSharedStream() {
+  if (sharedSource) return;
+  const source = new EventSource('/api/analytics/stream');
+  sharedSource = source;
+
+  source.addEventListener('analytics', (event) => {
+    const payload = readFrame(event);
+    if (!payload) return;
+    for (const subscriber of subscribers) {
+      subscriber.handlers.current.onSnapshot?.(payload);
+    }
+  });
+  source.addEventListener('checkin', (event) => {
+    const payload = readFrame(event);
+    if (!payload) return;
+    for (const subscriber of subscribers) {
+      subscriber.handlers.current.onCheckin?.(payload);
+    }
+  });
+  source.addEventListener('notification', (event) => {
+    const payload = readFrame(event);
+    for (const subscriber of subscribers) {
+      subscriber.handlers.current.onNotification?.(payload);
+    }
+  });
+  source.onopen = () => notifyConnection(true);
+  source.onerror = () => notifyConnection(false);
+}
+
+function releaseSharedStream() {
+  if (subscribers.size > 0 || !sharedSource) return;
+  sharedSource.close();
+  sharedSource = null;
+  sharedConnected = false;
+}
+
+export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification, enabled = true } = {}) {
+  const [connected, setConnected] = useState(sharedConnected);
   const handlers = useRef({ onSnapshot, onCheckin, onNotification });
 
   // Keep the latest callbacks without re-opening the stream on every render.
@@ -40,30 +95,17 @@ export function useAnalyticsStream({ onSnapshot, onCheckin, onNotification }) {
   });
 
   useEffect(() => {
-    const source = new EventSource('/api/analytics/stream');
+    if (!enabled) return undefined;
+    const subscriber = { handlers, setConnected };
+    subscribers.add(subscriber);
+    setConnected(sharedConnected);
+    ensureSharedStream();
 
-    const read = (event) => {
-      try {
-        return JSON.parse(event.data);
-      } catch {
-        return null;
-      }
+    return () => {
+      subscribers.delete(subscriber);
+      releaseSharedStream();
     };
-
-    source.addEventListener('analytics', (event) => {
-      const payload = read(event);
-      if (payload) handlers.current.onSnapshot?.(payload);
-    });
-    source.addEventListener('checkin', (event) => {
-      const payload = read(event);
-      if (payload) handlers.current.onCheckin?.(payload);
-    });
-    source.addEventListener('notification', () => handlers.current.onNotification?.());
-    source.onopen = () => setConnected(true);
-    source.onerror = () => setConnected(false);
-
-    return () => source.close();
-  }, []);
+  }, [enabled]);
 
   return connected;
 }

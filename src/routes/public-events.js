@@ -1,11 +1,53 @@
 import { Router } from 'express';
 import { query } from '../db.js';
-import { httpError, requireFields } from '../lib.js';
+import { httpError, rateLimit, requireFields } from '../lib.js';
 import { deliverTicketEmail, isMailConfigured, ticketQrDataUrl } from '../mail.js';
 import { broadcastAnalytics } from '../notify.js';
 import { cancelRegistration, createRegistration, deliverWaitlistPromotion } from '../registrations.js';
 
 const router = Router();
+const publicWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: 'Too many ticket requests. Please wait a few minutes and try again.',
+});
+
+async function waitlistPositionFor(registration) {
+  if (!registration || registration.status !== 'waitlisted') return null;
+  const { rows } = await query(
+    `select count(*)::int as position
+       from registrations
+      where event_id = $1
+        and status = 'waitlisted'
+        and (created_at < $2 or (created_at = $2 and id <= $3))`,
+    [registration.event_id, registration.created_at, registration.id],
+  );
+  return rows[0]?.position ?? 1;
+}
+
+router.get('/', async (_req, res) => {
+  const { rows } = await query(`
+    select e.slug, e.title, e.summary, e.category, e.starts_at, e.ends_at,
+           e.capacity, e.status, e.accent,
+           v.name as venue_name, v.city as venue_city,
+           (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as registered
+      from events e
+      left join venues v on v.id = e.venue_id
+     where e.status in ('published', 'live')
+       and e.ends_at > now() - interval '1 day'
+     order by case when e.status = 'live' then 0 else 1 end, e.starts_at asc
+     limit 30
+  `);
+
+  const now = new Date();
+  res.json({
+    events: rows.map((event) => ({
+      ...event,
+      seats_remaining: Math.max(0, event.capacity - event.registered),
+      registration_open: ['published', 'live'].includes(event.status) && new Date(event.ends_at) >= now,
+    })),
+  });
+});
 
 router.get('/:slug', async (req, res) => {
   const { rows } = await query(
@@ -15,7 +57,7 @@ router.get('/:slug', async (req, res) => {
             (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as registered
        from events e
        left join venues v on v.id = e.venue_id
-      where e.slug = $1 and e.status in ('published', 'live', 'completed')`,
+      where e.slug = $1 and e.status in ('published', 'live', 'completed', 'cancelled')`,
     [req.params.slug],
   );
   const row = rows[0];
@@ -40,11 +82,12 @@ router.get('/:slug', async (req, res) => {
   });
 });
 
-router.post('/:slug/register', async (req, res) => {
+router.post('/:slug/register', publicWriteLimiter, async (req, res) => {
   const body = req.body ?? {};
   requireFields(body, ['name', 'email']);
   const name = String(body.name).trim();
   const email = String(body.email).trim().toLowerCase();
+  const company = body.company ? String(body.company).trim().slice(0, 120) || null : null;
   if (!name || name.length > 160) throw httpError(400, 'Enter a name up to 160 characters');
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw httpError(400, 'Enter a valid email address');
@@ -53,11 +96,12 @@ router.post('/:slug/register', async (req, res) => {
   const { rows } = await query(
     `select id, title, starts_at, ends_at, status
        from events
-      where slug = $1 and status in ('published', 'live', 'completed')`,
+      where slug = $1 and status in ('published', 'live', 'completed', 'cancelled')`,
     [req.params.slug],
   );
   const event = rows[0];
   if (!event) throw httpError(404, 'Event invitation not found');
+  if (event.status === 'cancelled') throw httpError(400, 'This event was cancelled');
   if (event.status === 'completed' || new Date(event.ends_at) < new Date()) {
     throw httpError(400, 'Registration for this event is closed');
   }
@@ -66,11 +110,16 @@ router.post('/:slug/register', async (req, res) => {
     eventId: event.id,
     name,
     email,
+    company,
   });
-  const { qrDataUrl, emailDelivery } = await deliverTicketEmail({ event, registration });
+  const [{ qrDataUrl, emailDelivery }, waitlistPosition] = await Promise.all([
+    deliverTicketEmail({ event, registration }),
+    waitlistPositionFor(registration),
+  ]);
 
   res.status(201).json({
     registration,
+    waitlistPosition,
     qrDataUrl,
     emailDelivery,
   });
@@ -85,7 +134,7 @@ async function findPublicTicket(slug, email, ticketCode) {
        from registrations r
        join events e on e.id = r.event_id
       where e.slug = $1
-        and e.status in ('published', 'live', 'completed')
+        and e.status in ('published', 'live', 'completed', 'cancelled')
         and r.attendee_email = $2
         and upper(r.ticket_code) = $3
         and r.status <> 'cancelled'`,
@@ -94,21 +143,27 @@ async function findPublicTicket(slug, email, ticketCode) {
   return rows[0] ?? null;
 }
 
-router.post('/:slug/ticket/lookup', async (req, res) => {
+router.post('/:slug/ticket/lookup', publicWriteLimiter, async (req, res) => {
   const body = req.body ?? {};
   requireFields(body, ['email', 'ticketCode']);
   const registration = await findPublicTicket(req.params.slug, body.email, body.ticketCode);
   if (!registration) throw httpError(404, 'No active ticket matches that email and ticket code');
 
-  const qrDataUrl = await ticketQrDataUrl(registration.ticket_code);
-  res.json({ registration, qrDataUrl });
+  const [qrDataUrl, waitlistPosition] = await Promise.all([
+    ticketQrDataUrl(registration.ticket_code),
+    waitlistPositionFor(registration),
+  ]);
+  res.json({ registration, waitlistPosition, qrDataUrl });
 });
 
-router.post('/:slug/ticket/cancel', async (req, res) => {
+router.post('/:slug/ticket/cancel', publicWriteLimiter, async (req, res) => {
   const body = req.body ?? {};
   requireFields(body, ['email', 'ticketCode']);
   const registration = await findPublicTicket(req.params.slug, body.email, body.ticketCode);
   if (!registration) throw httpError(404, 'No active ticket matches that email and ticket code');
+  if (registration.checked_in_at) {
+    throw httpError(400, 'Already checked in — speak with event staff to update your ticket');
+  }
   if (registration.event_status === 'completed' || new Date(registration.event_ends_at) < new Date()) {
     throw httpError(400, 'This event has already ended');
   }
@@ -124,7 +179,7 @@ router.post('/:slug/ticket/cancel', async (req, res) => {
   });
 });
 
-router.post('/:slug/ticket/resend', async (req, res) => {
+router.post('/:slug/ticket/resend', publicWriteLimiter, async (req, res) => {
   const body = req.body ?? {};
   requireFields(body, ['email']);
   const email = String(body.email).trim().toLowerCase();

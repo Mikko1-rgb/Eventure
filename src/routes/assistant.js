@@ -60,38 +60,52 @@ const money = (cents) =>
   );
 
 async function buildContext(user) {
-  const [events, totals, budget, eventBudgets, venues] = await Promise.all([
+  const [events, totals, budget, eventBudgets, venues, sessions] = await Promise.all([
     query(`
-      select e.title, e.status, e.category, e.starts_at, e.capacity, v.name as venue,
+      select e.title, e.status, e.category, e.starts_at, e.ends_at, e.capacity, v.name as venue,
         (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
+        (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted
       from events e left join venues v on v.id = e.venue_id
-      where e.ends_at > now() - interval '1 day'
-      order by e.starts_at limit 12
+      order by case when e.ends_at > now() - interval '1 day' then 0 else 1 end, e.starts_at asc
+      limit 20
     `),
     query(`
       select
         (select count(*) from events)::int as events,
         (select count(*) from registrations where status <> 'cancelled')::int as registrations,
-        (select count(*) from registrations where checked_in_at is not null)::int as checked_in,
+        (select count(*) from registrations where checked_in_at is not null and status <> 'cancelled')::int as checked_in,
+        (select count(*) from registrations where status = 'waitlisted')::int as waitlisted,
         (select count(*) from venues)::int as venues
     `),
     query(`
-      select coalesce(sum(planned_cents), 0)::int as planned, coalesce(sum(actual_cents), 0)::int as actual
+      select coalesce(sum(planned_cents), 0)::int as planned,
+             coalesce(sum(actual_cents), 0)::int as actual,
+             coalesce(sum(actual_cents) filter (where not paid), 0)::int as unpaid
       from budget_items
     `),
     query(`
       select e.title, e.status,
         (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null)::int as checked_in,
+        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
         coalesce(sum(b.planned_cents), 0)::int as planned,
-        coalesce(sum(b.actual_cents), 0)::int as actual
+        coalesce(sum(b.actual_cents), 0)::int as actual,
+        coalesce(sum(b.actual_cents) filter (where not b.paid and b.actual_cents > 0), 0)::int as unpaid,
+        count(*) filter (where not b.paid and b.actual_cents > 0)::int as unpaid_items
       from events e left join budget_items b on b.event_id = e.id
       group by e.id, e.title, e.status, e.starts_at
       order by e.starts_at desc
       limit 20
     `),
     query('select name, city, capacity from venues order by name limit 10'),
+    query(`
+      select s.title, s.starts_at, s.room, s.speaker, e.title as event_title
+        from event_sessions s
+        join events e on e.id = s.event_id
+       where e.status <> 'cancelled'
+       order by s.starts_at asc
+       limit 30
+    `),
   ]);
 
   return {
@@ -100,6 +114,7 @@ async function buildContext(user) {
     budget: budget.rows[0],
     eventBudgets: eventBudgets.rows,
     venues: venues.rows,
+    sessions: sessions.rows,
     user,
   };
 }
@@ -109,20 +124,26 @@ function contextText(context) {
     context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : 'n/a';
   const lines = [
     `Operator: ${context.user.full_name} (${context.user.role})`,
-    `Totals: ${context.totals.events} events, ${context.totals.registrations} registrations, ${context.totals.checked_in} checked in, ${context.totals.venues} venues.`,
-    `Budget totals: ${money(context.budget.planned)} planned, ${money(context.budget.actual)} committed, ${globalPerGuest} per registered guest.`,
+    `Totals: ${context.totals.events} events, ${context.totals.registrations} registrations, ${context.totals.checked_in} checked in, ${context.totals.waitlisted} waitlisted, ${context.totals.venues} venues.`,
+    `Budget totals: ${money(context.budget.planned)} planned, ${money(context.budget.actual)} committed (${money(context.budget.unpaid)} unpaid), ${globalPerGuest} per registered guest.`,
     'Event budgets:',
     ...context.eventBudgets.map((e) => {
       const diff = e.planned - e.actual;
       const perGuest = e.registered > 0 ? `${money(Math.round(e.actual / e.registered))}/registered` : 'no guests yet';
       const perAttended = e.checked_in > 0 ? `, ${money(Math.round(e.actual / e.checked_in))}/attended` : '';
       const status = diff < 0 ? `${money(Math.abs(diff))} OVER plan` : `${money(diff)} left of plan`;
-      return `- ${e.title} (${e.status}): ${money(e.actual)} committed vs ${money(e.planned)} planned (${status}); ${e.registered} registered (${perGuest}${perAttended}).`;
+      const unpaidNote = e.unpaid_items > 0 ? `; ${e.unpaid_items} unpaid (${money(e.unpaid)})` : '';
+      return `- ${e.title} (${e.status}): ${money(e.actual)} committed vs ${money(e.planned)} planned (${status}${unpaidNote}); ${e.registered} registered (${perGuest}${perAttended}).`;
     }),
-    'Upcoming events:',
+    'Events:',
     ...context.events.map(
       (e) =>
-        `- ${e.title} (${e.status}, ${e.category}) at ${e.venue ?? 'no venue yet'} on ${new Date(e.starts_at).toISOString().slice(0, 16).replace('T', ' ')} UTC: ${e.registered}/${e.capacity} registered, ${e.checked_in} checked in.`,
+        `- ${e.title} (${e.status}, ${e.category}) at ${e.venue ?? 'no venue yet'} on ${new Date(e.starts_at).toISOString().slice(0, 16).replace('T', ' ')} UTC: ${e.registered}/${e.capacity} registered, ${e.checked_in} checked in, ${e.waitlisted} waitlisted.`,
+    ),
+    'Agenda sessions:',
+    ...context.sessions.map(
+      (s) =>
+        `- ${s.event_title} — "${s.title}" on ${new Date(s.starts_at).toISOString().slice(0, 16).replace('T', ' ')} UTC${s.room ? ` in ${s.room}` : ''}${s.speaker ? ` with ${s.speaker}` : ''}.`,
     ),
     'Venues:',
     ...context.venues.map((v) => `- ${v.name}${v.city ? `, ${v.city}` : ''} (capacity ${v.capacity})`),
@@ -145,6 +166,29 @@ function localAnswer(message, context) {
   const format = (d) =>
     new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+  if (/waitlist|queue|waiting/.test(text)) {
+    const queued = events.filter((e) => e.waitlisted > 0);
+    if (queued.length === 0) return 'No event currently has a waitlist.';
+    return `Waitlists active (${context.totals.waitlisted} total): ${queued
+      .map((e) => `${e.title} (${e.waitlisted} waiting, ${e.registered}/${e.capacity} registered)`)
+      .join('; ')}.`;
+  }
+  if (/unpaid|invoice|owe|due|open bill/.test(text)) {
+    const unpaid = context.eventBudgets.filter((e) => e.unpaid_items > 0);
+    if (unpaid.length === 0) return 'All committed budget lines are marked paid right now.';
+    return `Unpaid invoices (${money(context.budget.unpaid)} total): ${unpaid
+      .map((e) => `${e.title} (${e.unpaid_items} open, ${money(e.unpaid)})`)
+      .join('; ')}.`;
+  }
+  if (/speaker|agenda|session|talk|lineup/.test(text)) {
+    const withSpeakers = context.sessions.filter((s) => s.speaker);
+    const list = withSpeakers.length > 0 ? withSpeakers : context.sessions;
+    if (list.length === 0) return 'No agenda sessions are scheduled yet.';
+    return list
+      .slice(0, 4)
+      .map((s) => `${s.event_title}: "${s.title}"${s.speaker ? ` with ${s.speaker}` : ''} (${format(s.starts_at)}${s.room ? `, ${s.room}` : ''})`)
+      .join('; ');
+  }
   if (/per attendee|per guest|per person|per head|cost per/.test(text)) {
     const withGuests = context.eventBudgets.filter((e) => e.registered > 0 && e.actual > 0);
     const globalPerGuest =
@@ -259,7 +303,11 @@ router.get('/recommendations', requireUser(), async (_req, res) => {
     .sort((a, b) => b.score - a.score)
     .slice(0, 4);
 
-  res.json({ recommendations: scored, mode: 'operations' });
+  res.json({
+    recommendations: scored,
+    mode: 'operations',
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+  });
 });
 
 router.post('/chat', requireUser(), async (req, res) => {

@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { api } from '@/lib/api';
 import { relative } from '@/lib/format';
+import { useAnalyticsStream } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -80,9 +81,11 @@ function NotificationBell() {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 45000);
+    const timer = setInterval(load, 60000);
     return () => clearInterval(timer);
   }, [load]);
+
+  useAnalyticsStream({ onNotification: load });
 
   async function markAllRead() {
     try {

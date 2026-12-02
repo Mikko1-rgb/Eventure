@@ -32,6 +32,7 @@ const hashToken = (token) => crypto.createHash('sha256').update(token).digest('h
 export async function createSession(res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  await query('delete from sessions where expires_at <= now()');
   await query(
     'insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)',
     [hashToken(token), userId, expiresAt],

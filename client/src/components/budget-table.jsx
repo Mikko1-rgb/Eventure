@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
-import { money, toCents } from '@/lib/format';
+import { downloadCsv, money, toCents } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const CATEGORIES = ['venue', 'catering', 'av', 'marketing', 'staffing', 'logistics', 'other'];
@@ -195,6 +195,20 @@ export default function BudgetTable({
     }
   }
 
+  function exportBudgetCsv() {
+    const header = ['Line', 'Category', 'Planned (USD)', 'Actual (USD)', 'Variance (USD)', 'Paid', 'Notes'];
+    const rows = items.map((item) => [
+      item.label,
+      item.category,
+      (item.planned_cents / 100).toFixed(2),
+      (item.actual_cents / 100).toFixed(2),
+      ((item.planned_cents - item.actual_cents) / 100).toFixed(2),
+      item.paid ? 'Paid' : 'Open',
+      item.notes ?? '',
+    ]);
+    downloadCsv(`event-budget-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
+  }
+
   return (
     <div className="grid gap-4">
       <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -316,11 +330,20 @@ export default function BudgetTable({
           )}
         </Table>
 
-        {!readOnly && (
-          <div className="border-t px-4 py-3">
-            <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
-              <Plus /> Add a line
-            </Button>
+        {(!readOnly || items.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+            {!readOnly ? (
+              <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
+                <Plus /> Add a line
+              </Button>
+            ) : (
+              <span />
+            )}
+            {items.length > 0 && (
+              <Button variant="outline" size="sm" onClick={exportBudgetCsv}>
+                <Download /> Export CSV
+              </Button>
+            )}
           </div>
         )}
       </div>

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query } from '../db.js';
 import { requireUser } from '../auth.js';
 import { httpError } from '../lib.js';
+import { answerLocally } from '../assistant-local.js';
 
 const router = Router();
 
@@ -12,109 +13,234 @@ const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-2.0-flash
   .filter(Boolean);
 const MODELS = [...new Set([PRIMARY_MODEL, ...FALLBACK_MODELS])];
 
-// Retry once on transient 5xx spikes; move straight to the next fallback model on 404/429.
-const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
-const FALLBACK_STATUSES = new Set([404, ...RETRYABLE_STATUSES]);
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function requestGeminiModel(model, apiKey, payload, signal) {
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify(payload),
-        signal,
-      },
-    );
-
-    if (response.ok) {
-      const data = await response.json();
-      const reply = (data.candidates?.[0]?.content?.parts ?? [])
-        .map((part) => part.text ?? '')
-        .join('')
-        .trim();
-      return { ok: true, reply };
-    }
-
-    const detail = await response.text();
-    console.error(`Gemini error (${model})`, response.status, detail.slice(0, 300));
-
-    if (attempt < maxAttempts && response.status >= 500 && RETRYABLE_STATUSES.has(response.status)) {
-      await sleep(400 + Math.floor(Math.random() * 300));
-      continue;
-    }
-
-    return { ok: false, status: response.status };
-  }
-
-  return { ok: false, status: 503 };
-}
+const FALLBACK_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+const GEMINI_TIMEOUT_MS = 4500;
+const OLLAMA_PROBE_MS = 450;
+const OLLAMA_CHAT_MS = 6000;
 
 const money = (cents) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(
+  new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', maximumFractionDigits: 0 }).format(
     Number(cents ?? 0) / 100,
   );
 
-async function buildContext(user) {
-  const [events, totals, budget, eventBudgets, venues, sessions] = await Promise.all([
-    query(`
-      select e.title, e.status, e.category, e.starts_at, e.ends_at, e.capacity, v.name as venue,
-        (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
-        (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted
-      from events e left join venues v on v.id = e.venue_id
-      order by case when e.ends_at > now() - interval '1 day' then 0 else 1 end, e.starts_at asc
-      limit 20
-    `),
-    query(`
-      select
-        (select count(*) from events)::int as events,
-        (select count(*) from registrations where status <> 'cancelled')::int as registrations,
-        (select count(*) from registrations where checked_in_at is not null and status <> 'cancelled')::int as checked_in,
-        (select count(*) from registrations where status = 'waitlisted')::int as waitlisted,
-        (select count(*) from venues)::int as venues
-    `),
-    query(`
-      select coalesce(sum(planned_cents), 0)::int as planned,
-             coalesce(sum(actual_cents), 0)::int as actual,
-             coalesce(sum(actual_cents) filter (where not paid), 0)::int as unpaid
-      from budget_items
-    `),
-    query(`
-      select e.title, e.status,
-        (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
-        (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
-        coalesce(sum(b.planned_cents), 0)::int as planned,
-        coalesce(sum(b.actual_cents), 0)::int as actual,
-        coalesce(sum(b.actual_cents) filter (where not b.paid and b.actual_cents > 0), 0)::int as unpaid,
-        count(*) filter (where not b.paid and b.actual_cents > 0)::int as unpaid_items
-      from events e left join budget_items b on b.event_id = e.id
-      group by e.id, e.title, e.status, e.starts_at
-      order by e.starts_at desc
-      limit 20
-    `),
-    query('select name, city, capacity from venues order by name limit 10'),
-    query(`
-      select s.title, s.starts_at, s.room, s.speaker, e.title as event_title
-        from event_sessions s
-        join events e on e.id = s.event_id
-       where e.status <> 'cancelled'
-       order by s.starts_at asc
-       limit 30
-    `),
-  ]);
+function isEnvOffline() {
+  return String(process.env.AI_OFFLINE_MODE ?? '').trim().toLowerCase() === 'true';
+}
+
+function getOllamaConfig() {
+  const url = String(process.env.OLLAMA_URL ?? '').trim().replace(/\/+$/, '');
+  const model = String(process.env.OLLAMA_MODEL ?? '').trim();
+  return url && model ? { url, model } : null;
+}
+
+async function requestGeminiModel(model, apiKey, payload, signal) {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(payload),
+      signal,
+    },
+  );
+
+  if (response.ok) {
+    const data = await response.json();
+    const reply = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => part.text ?? '')
+      .join('')
+      .trim();
+    return { ok: true, reply };
+  }
+
+  return { ok: false, status: response.status };
+}
+
+async function tryGemini(message, history, context) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const contents = [
+    ...history
+      .filter((turn) => turn && typeof turn.text === 'string' && ['user', 'assistant'].includes(turn.role))
+      .map((turn) => ({ role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: turn.text }] })),
+    { role: 'user', parts: [{ text: message }] },
+  ];
+
+  const payload = {
+    systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nLIVE DATA\n${contextText(context)}` }] },
+    contents,
+    generationConfig: { temperature: 0.4, maxOutputTokens: 600 },
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
+  try {
+    for (const model of MODELS) {
+      const result = await requestGeminiModel(model, apiKey, payload, controller.signal);
+      if (result.ok && result.reply) {
+        return { reply: result.reply, mode: 'gemini', source: 'gemini', model, offline: false };
+      }
+      if (!result.ok && !FALLBACK_STATUSES.has(result.status)) {
+        break;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tryOllama(message, history, context) {
+  const config = getOllamaConfig();
+  if (!config) return null;
+
+  // Fast <500ms probe so a stopped Ollama daemon never adds noticeable latency.
+  const probeController = new AbortController();
+  const probeTimer = setTimeout(() => probeController.abort(), OLLAMA_PROBE_MS);
+  try {
+    const probe = await fetch(`${config.url}/api/tags`, { signal: probeController.signal });
+    if (!probe.ok) return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(probeTimer);
+  }
+
+  const chatController = new AbortController();
+  const chatTimer = setTimeout(() => chatController.abort(), OLLAMA_CHAT_MS);
+  try {
+    const messages = [
+      { role: 'system', content: `${SYSTEM_PROMPT}\n\nLIVE DATA\n${contextText(context)}` },
+      ...history
+        .filter((turn) => turn && typeof turn.text === 'string' && ['user', 'assistant'].includes(turn.role))
+        .map((turn) => ({ role: turn.role, content: turn.text })),
+      { role: 'user', content: message },
+    ];
+    const response = await fetch(`${config.url}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: config.model, messages, stream: false }),
+      signal: chatController.signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const reply = String(data?.message?.content ?? '').trim();
+    if (!reply) return null;
+    return { reply, mode: 'ollama', source: 'ollama', model: config.model, offline: true };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(chatTimer);
+  }
+}
+
+async function buildContext(user, message = '') {
+  const ticketCodeMatch = String(message).match(/\bEVT-[A-Z0-9]{4,}\b/i)?.[0]?.toUpperCase() ?? null;
+  const emailMatch = String(message).match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i)?.[0]?.toLowerCase() ?? null;
+
+  const [events, totals, budget, eventBudgets, unpaidLines, venues, sessions, attendees, directAttendee] =
+    await Promise.all([
+      query(`
+        select e.id, e.slug, e.title, e.status, e.category, e.starts_at, e.ends_at, e.capacity,
+          v.id as venue_id, v.name as venue, v.city as venue_city,
+          (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+          (select count(*) from registrations r where r.event_id = e.id and r.status in ('confirmed', 'pending'))::int as confirmed,
+          (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
+          (select count(*) from registrations r where r.event_id = e.id and r.status = 'waitlisted')::int as waitlisted,
+          (select count(*) from registrations r where r.event_id = e.id and r.status = 'cancelled')::int as cancelled
+        from events e left join venues v on v.id = e.venue_id
+        order by case when e.ends_at > now() - interval '1 day' then 0 else 1 end, e.starts_at asc
+        limit 30
+      `),
+      query(`
+        select
+          (select count(*) from events)::int as events,
+          (select count(*) from registrations where status <> 'cancelled')::int as registrations,
+          (select count(*) from registrations where checked_in_at is not null and status <> 'cancelled')::int as checked_in,
+          (select count(*) from registrations where status = 'waitlisted')::int as waitlisted,
+          (select count(*) from venues)::int as venues
+      `),
+      query(`
+        select coalesce(sum(planned_cents), 0)::int as planned,
+               coalesce(sum(actual_cents), 0)::int as actual,
+               coalesce(sum(actual_cents) filter (where not paid), 0)::int as unpaid
+        from budget_items
+      `),
+      query(`
+        select e.id, e.title, e.status,
+          (select count(*) from registrations r where r.event_id = e.id and r.status <> 'cancelled')::int as registered,
+          (select count(*) from registrations r where r.event_id = e.id and r.checked_in_at is not null and r.status <> 'cancelled')::int as checked_in,
+          coalesce(sum(b.planned_cents), 0)::int as planned,
+          coalesce(sum(b.actual_cents), 0)::int as actual,
+          coalesce(sum(b.actual_cents) filter (where not b.paid and b.actual_cents > 0), 0)::int as unpaid,
+          count(*) filter (where not b.paid and b.actual_cents > 0)::int as unpaid_items
+        from events e left join budget_items b on b.event_id = e.id
+        group by e.id, e.title, e.status, e.starts_at
+        order by e.starts_at desc
+        limit 30
+      `),
+      query(`
+        select b.id, b.event_id, b.label, b.category, b.planned_cents, b.actual_cents, e.title as event_title
+        from budget_items b
+        join events e on e.id = b.event_id
+        where not b.paid and b.actual_cents > 0
+        order by b.actual_cents desc
+        limit 20
+      `),
+      query('select id, name, city, address, capacity from venues order by name limit 30'),
+      query(`
+        select s.id, s.event_id, s.title, s.starts_at, s.ends_at, s.room, s.speaker, e.title as event_title
+          from event_sessions s
+          join events e on e.id = s.event_id
+         where e.status <> 'cancelled'
+         order by s.starts_at asc
+         limit 50
+      `),
+      query(`
+        select r.id, r.event_id, r.attendee_name, r.attendee_email, r.company, r.ticket_type,
+               r.status, r.ticket_code, r.checked_in_at, r.checked_out_at,
+               e.title as event_title, e.starts_at as event_starts_at
+          from registrations r
+          join events e on e.id = r.event_id
+         order by r.created_at desc
+         limit 250
+      `),
+      ticketCodeMatch || emailMatch
+        ? query(
+            `select r.id, r.event_id, r.attendee_name, r.attendee_email, r.company, r.ticket_type,
+                    r.status, r.ticket_code, r.checked_in_at, r.checked_out_at,
+                    e.title as event_title, e.starts_at as event_starts_at
+               from registrations r
+               join events e on e.id = r.event_id
+              where ($1::text is not null and upper(r.ticket_code) = $1)
+                 or ($2::text is not null and lower(r.attendee_email) = $2)
+              limit 5`,
+            [ticketCodeMatch, emailMatch],
+          )
+        : Promise.resolve({ rows: [] }),
+    ]);
+
+  const seenAttendeeIds = new Set();
+  const mergedAttendees = [];
+  for (const row of [...directAttendee.rows, ...attendees.rows]) {
+    if (seenAttendeeIds.has(row.id)) continue;
+    seenAttendeeIds.add(row.id);
+    mergedAttendees.push(row);
+  }
 
   return {
     events: events.rows,
     totals: totals.rows[0],
     budget: budget.rows[0],
     eventBudgets: eventBudgets.rows,
+    unpaidLines: unpaidLines.rows,
     venues: venues.rows,
     sessions: sessions.rows,
+    attendees: mergedAttendees,
     user,
   };
 }
@@ -151,104 +277,11 @@ function contextText(context) {
   return lines.join('\n');
 }
 
-const SYSTEM_PROMPT = `You are the operations assistant inside "Eventure", an event management system.
-Answer from the supplied live data only. Be concise: two or three sentences, or a short list.
+const SYSTEM_PROMPT = `You are Evie, the operations assistant inside "Eventure", an event management system.
+Answer from the supplied live data only. Be concise: two or three sentences, or a short bulleted list.
 Use plain, direct language. Never invent events, numbers, people or venues.
 If the data does not answer the question, say what the operator can check instead.
-Amounts are in US dollars. Format dates as "12 Mar, 09:00".`;
-
-// A small local brain for when no Gemini key is configured: the assistant still
-// answers real questions from real rows instead of apologising.
-function localAnswer(message, context) {
-  const text = message.toLowerCase();
-  const events = context.events;
-  const upcoming = events.filter((e) => new Date(e.starts_at) > new Date());
-  const format = (d) =>
-    new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-  if (/waitlist|queue|waiting/.test(text)) {
-    const queued = events.filter((e) => e.waitlisted > 0);
-    if (queued.length === 0) return 'No event currently has a waitlist.';
-    return `Waitlists active (${context.totals.waitlisted} total): ${queued
-      .map((e) => `${e.title} (${e.waitlisted} waiting, ${e.registered}/${e.capacity} registered)`)
-      .join('; ')}.`;
-  }
-  if (/unpaid|invoice|owe|due|open bill/.test(text)) {
-    const unpaid = context.eventBudgets.filter((e) => e.unpaid_items > 0);
-    if (unpaid.length === 0) return 'All committed budget lines are marked paid right now.';
-    return `Unpaid invoices (${money(context.budget.unpaid)} total): ${unpaid
-      .map((e) => `${e.title} (${e.unpaid_items} open, ${money(e.unpaid)})`)
-      .join('; ')}.`;
-  }
-  if (/speaker|agenda|session|talk|lineup/.test(text)) {
-    const withSpeakers = context.sessions.filter((s) => s.speaker);
-    const list = withSpeakers.length > 0 ? withSpeakers : context.sessions;
-    if (list.length === 0) return 'No agenda sessions are scheduled yet.';
-    return list
-      .slice(0, 4)
-      .map((s) => `${s.event_title}: "${s.title}"${s.speaker ? ` with ${s.speaker}` : ''} (${format(s.starts_at)}${s.room ? `, ${s.room}` : ''})`)
-      .join('; ');
-  }
-  if (/per attendee|per guest|per person|per head|cost per/.test(text)) {
-    const withGuests = context.eventBudgets.filter((e) => e.registered > 0 && e.actual > 0);
-    const globalPerGuest =
-      context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : '$0';
-    if (withGuests.length === 0) {
-      return `Across all events, average cost is ${globalPerGuest} per registered guest (${money(context.budget.actual)} committed across ${context.totals.registrations} registrations).`;
-    }
-    const breakdown = withGuests
-      .slice(0, 3)
-      .map((e) => `${e.title}: ${money(Math.round(e.actual / e.registered))}/guest (${e.registered} registered)`)
-      .join('; ');
-    return `Overall cost is ${globalPerGuest} per registered guest. By event: ${breakdown}.`;
-  }
-  if (/over budget|over plan|exceed|overspend/.test(text)) {
-    const over = context.eventBudgets.filter((e) => e.actual > e.planned);
-    if (over.length === 0) {
-      return `No event is currently over budget — ${money(context.budget.actual)} committed against ${money(context.budget.planned)} planned overall.`;
-    }
-    return `Over budget: ${over
-      .map((e) => `${e.title} (${money(e.actual)} committed vs ${money(e.planned)} planned, ${money(e.actual - e.planned)} over)`)
-      .join('; ')}.`;
-  }
-  if (/budget|cost|spend|money|expense/.test(text)) {
-    const variance = context.budget.planned - context.budget.actual;
-    const perGuest =
-      context.totals.registrations > 0 ? money(Math.round(context.budget.actual / context.totals.registrations)) : '$0';
-    const over = context.eventBudgets.filter((e) => e.actual > e.planned);
-    const overNote = over.length > 0 ? ` Over plan: ${over.map((e) => e.title).join(', ')}.` : '';
-    return `You have ${money(context.budget.planned)} planned and ${money(context.budget.actual)} committed (${perGuest}/guest), leaving ${money(Math.abs(variance))} ${variance >= 0 ? 'unspent' : 'over plan'}.${overNote}`;
-  }
-  if (/check|attend|scan|door|turnout/.test(text)) {
-    const rate = context.totals.registrations
-      ? Math.round((context.totals.checked_in / context.totals.registrations) * 100)
-      : 0;
-    return `${context.totals.checked_in} of ${context.totals.registrations} registered people have checked in — ${rate}% turnout. The check-in desk scans a ticket QR and toggles the person in or out.`;
-  }
-  if (/venue|room|location|space/.test(text)) {
-    if (context.venues.length === 0) return 'No venues are on file yet. Add one in Venues before you schedule anything.';
-    return `You have ${context.venues.length} venues on file: ${context.venues.map((v) => `${v.name} (${v.capacity})`).join(', ')}.`;
-  }
-  if (/recommend|suggest|what should|idea/.test(text)) {
-    const best = upcoming
-      .slice()
-      .sort((a, b) => b.registered / Math.max(b.capacity, 1) - a.registered / Math.max(a.capacity, 1))[0];
-    return best
-      ? `${best.title} is filling fastest right now at ${best.registered}/${best.capacity}. Check the Needs attention panel beside this chat for live priorities.`
-      : 'Nothing is scheduled yet. Create an event, then I can start tracking priorities.';
-  }
-  if (/how many|count|total|number/.test(text)) {
-    return `Across the workspace: ${context.totals.events} events, ${context.totals.registrations} registrations, ${context.totals.checked_in} check-ins and ${context.totals.venues} venues.`;
-  }
-  if (/next|upcoming|soon|schedule|event/.test(text)) {
-    if (upcoming.length === 0) return 'There is nothing on the calendar right now. Create an event to start the schedule.';
-    return upcoming
-      .slice(0, 3)
-      .map((e) => `${e.title} — ${format(e.starts_at)} at ${e.venue ?? 'venue TBD'}, ${e.registered}/${e.capacity} registered.`)
-      .join(' ');
-  }
-  return `I can answer questions about your schedule, registrations, check-ins, budget and venues. For example: "what is next on the calendar" or "how is the budget tracking". You have ${upcoming.length} upcoming event${upcoming.length === 1 ? '' : 's'} right now.`;
-}
+Amounts are in Philippine pesos (PHP). Format dates as "12 Mar, 09:00".`;
 
 router.get('/recommendations', requireUser(), async (_req, res) => {
   const { rows } = await query(`
@@ -303,71 +336,72 @@ router.get('/recommendations', requireUser(), async (_req, res) => {
     .sort((a, b) => b.score - a.score)
     .slice(0, 4);
 
+  const ollama = getOllamaConfig();
   res.json({
     recommendations: scored,
     mode: 'operations',
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiModel: PRIMARY_MODEL,
+    ollamaConfigured: Boolean(ollama),
+    ollamaModel: ollama?.model ?? null,
+    offlineMode: isEnvOffline(),
   });
 });
 
-router.post('/chat', requireUser(), async (req, res) => {
+async function handleChat(req, res) {
   const message = String(req.body?.message ?? '').trim();
   if (!message) throw httpError(400, 'Ask a question first');
 
-  const context = await buildContext(req.user);
-  const apiKey = process.env.GEMINI_API_KEY;
-
-  if (!apiKey) {
-    return res.json({ reply: localAnswer(message, context), source: 'local' });
-  }
-
   const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-  const contents = [
-    ...history
-      .filter((turn) => turn && typeof turn.text === 'string' && ['user', 'assistant'].includes(turn.role))
-      .map((turn) => ({ role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: turn.text }] })),
-    { role: 'user', parts: [{ text: message }] },
-  ];
+  const forceOffline = isEnvOffline() || req.body?.offlineMode === true;
+  const context = await buildContext(req.user, message);
 
-  const payload = {
-    systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\nLIVE DATA\n${contextText(context)}` }] },
-    contents,
-    generationConfig: { temperature: 0.4, maxOutputTokens: 600 },
-  };
-
-  try {
-    const signal = AbortSignal.timeout(20000);
-    let sawEmpty = false;
-
-    for (const model of MODELS) {
-      const result = await requestGeminiModel(model, apiKey, payload, signal);
-      if (result.ok) {
-        if (result.reply) {
-          return res.json({ reply: result.reply, source: 'gemini', model });
-        }
-        sawEmpty = true;
-        continue;
-      }
-      if (!FALLBACK_STATUSES.has(result.status)) {
-        break;
-      }
-    }
-
+  // Always compute the deterministic local answer first (<50ms). If it produced a
+  // structured Confirm Card (create draft event, add budget line, or attendee
+  // ticket card), return it directly so IDs, amounts, and tickets are 100% exact.
+  const local = answerLocally(message, context);
+  if (local.action) {
     return res.json({
-      reply: localAnswer(message, context),
+      reply: local.reply,
+      mode: 'local',
       source: 'local',
-      notice: sawEmpty
-        ? 'Gemini returned an empty answer.'
-        : 'Gemini did not answer, so this came from the built-in assistant.',
-    });
-  } catch (err) {
-    console.error('Gemini request failed:', err.message);
-    return res.json({
-      reply: localAnswer(message, context),
-      source: 'local',
-      notice: 'Could not reach Gemini, so this came from the built-in assistant.',
+      model: 'evie-local-db',
+      offline: true,
+      action: local.action,
     });
   }
-});
+
+  // Tier 1: Cloud Gemini (only when online & configured, strict 4.5s fail-fast timeout).
+  let triedGemini = false;
+  if (!forceOffline && process.env.GEMINI_API_KEY) {
+    triedGemini = true;
+    const geminiResult = await tryGemini(message, history, context);
+    if (geminiResult) {
+      return res.json({ ...geminiResult, action: null });
+    }
+  }
+
+  // Tier 2: Optional local Ollama (opt-in via OLLAMA_URL + OLLAMA_MODEL, <500ms skip if stopped).
+  if (getOllamaConfig()) {
+    const ollamaResult = await tryOllama(message, history, context);
+    if (ollamaResult) {
+      return res.json({ ...ollamaResult, action: null });
+    }
+  }
+
+  // Tier 3: Deterministic Local DB Engine (always available, <50ms, 100% factual).
+  return res.json({
+    reply: local.reply,
+    mode: 'local',
+    source: 'local',
+    model: 'evie-local-db',
+    offline: true,
+    action: null,
+    ...(triedGemini ? { notice: 'Cloud model unreachable — answered directly from your live local database.' } : {}),
+  });
+}
+
+router.post('/chat', requireUser(), handleChat);
+router.post('/', requireUser(), handleChat);
 
 export default router;

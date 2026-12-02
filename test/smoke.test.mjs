@@ -747,7 +747,7 @@ try {
     const perGuestChat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'What is our cost per guest?' },
     });
-    check('assistant calculates cost per guest', perGuestChat.status === 200 && /\$[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
+    check('assistant calculates cost per guest', perGuestChat.status === 200 && /(?:₱|PHP\s?)[0-9,]+/.test(perGuestChat.data.reply ?? ''), perGuestChat.data);
     const speakerChat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'Who is speaking on the agenda?' },
     });
@@ -755,12 +755,91 @@ try {
     const unpaidChat = await call('/api/assistant/chat', {
       method: 'POST', cookie: owner.cookie, body: { message: 'Which invoices are unpaid?' },
     });
-    check('assistant answers unpaid invoice questions', unpaidChat.status === 200 && /\$25|unpaid/i.test(unpaidChat.data.reply ?? ''), unpaidChat.data);
+    check('assistant answers unpaid invoice questions', unpaidChat.status === 200 && /(?:₱|PHP\s?)25|unpaid/i.test(unpaidChat.data.reply ?? ''), unpaidChat.data);
     const recs = await call('/api/assistant/recommendations', { cookie: staff.cookie });
     check(
       'recommendations endpoint responds with operational priorities and gemini status',
       Array.isArray(recs.data?.recommendations) && recs.data?.mode === 'operations' && typeof recs.data?.geminiConfigured === 'boolean',
       recs.data,
+    );
+
+    const offlineNext = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'What is next on the calendar?', offlineMode: true },
+    });
+    check(
+      'offline assistant answers next-event query from live DB',
+      offlineNext.status === 200
+        && offlineNext.data?.mode === 'local'
+        && offlineNext.data?.offline === true
+        && offlineNext.data?.reply?.includes('Smoke Test Conference'),
+      offlineNext.data,
+    );
+
+    const offlineWaitlist = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Which events have a waitlist?', offlineMode: true },
+    });
+    check(
+      'offline assistant reports live waitlist status',
+      offlineWaitlist.status === 200
+        && offlineWaitlist.data?.mode === 'local'
+        && offlineWaitlist.data?.reply?.includes('Smoke Test Conference'),
+      offlineWaitlist.data,
+    );
+
+    const offlineAttendee = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Find attendee Waiting Five', offlineMode: true },
+    });
+    check(
+      'offline assistant returns attendee ticket confirm card from live DB',
+      offlineAttendee.status === 200
+        && offlineAttendee.data?.action?.type === 'attendee_ticket'
+        && offlineAttendee.data?.action?.display?.attendeeName === 'Waiting Five'
+        && offlineAttendee.data?.action?.display?.ticketCode === waitingFive.data.attendee.ticket_code,
+      offlineAttendee.data,
+    );
+
+    const offlineDraft = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Create a draft event "Offline Demo Summit" next Friday for 35 seats', offlineMode: true },
+    });
+    const draftConfirm = offlineDraft.data?.action?.endpoint
+      ? await call(offlineDraft.data.action.endpoint, {
+          method: offlineDraft.data.action.method,
+          cookie: owner.cookie,
+          body: offlineDraft.data.action.payload,
+        })
+      : null;
+    check(
+      'offline assistant builds a valid draft-event confirm card that persists cleanly',
+      offlineDraft.status === 200
+        && offlineDraft.data?.mode === 'local'
+        && offlineDraft.data?.action?.type === 'create_event'
+        && offlineDraft.data?.action?.payload?.title === 'Offline Demo Summit'
+        && offlineDraft.data?.action?.payload?.capacity === 35
+        && draftConfirm?.status === 201
+        && draftConfirm?.data?.event?.status === 'draft',
+      { draft: offlineDraft.data, confirm: draftConfirm?.data },
+    );
+
+    const offlineBudgetCard = await call('/api/assistant/chat', {
+      method: 'POST',
+      cookie: owner.cookie,
+      body: { message: 'Add ₱15,000 for AV to Smoke Test Conference', offlineMode: true },
+    });
+    check(
+      'offline assistant builds a valid budget-item confirm card',
+      offlineBudgetCard.status === 200
+        && offlineBudgetCard.data?.action?.type === 'add_budget_item'
+        && offlineBudgetCard.data?.action?.payload?.plannedCents === 1500000
+        && offlineBudgetCard.data?.action?.payload?.category === 'av',
+      offlineBudgetCard.data,
     );
 
     console.log('\n[9b] audit hardening checks');

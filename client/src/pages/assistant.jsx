@@ -10,7 +10,6 @@ import {
   Receipt,
   Sparkles,
   Ticket,
-  WifiOff,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -251,7 +250,6 @@ export default function AssistantPage() {
   const [input, setInput] = useState('');
   const [pending, setPending] = useState(false);
   const [justReplied, setJustReplied] = useState(false);
-  const [manualOffline, setManualOffline] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine === false : false,
   );
@@ -274,7 +272,7 @@ export default function AssistantPage() {
   }, []);
 
   const envOffline = Boolean(recommendations.data?.offlineMode);
-  const effectiveOffline = manualOffline || browserOffline || envOffline;
+  const effectiveOffline = browserOffline || envOffline;
 
   function triggerHappy() {
     clearTimeout(happyTimerRef.current);
@@ -435,59 +433,18 @@ export default function AssistantPage() {
 
       <div className="grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <section className="flex min-h-[560px] flex-col overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-paper-sunk/30 px-4 py-3.5">
-            <div className="flex min-w-0 items-center gap-3.5">
-              <AssistantMascot size={56} mood={mascotMood} />
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-semibold">Evie · Ask the desk</h2>
-                  <Badge variant={engineBadgeVariant} className="hover-pill">
-                    {activeMode === 'local' && !pending && <Database className="size-3" />}
-                    {engineLabel}
-                  </Badge>
-                </div>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">{statusLine}</p>
+          <header className="flex items-center gap-3.5 border-b bg-paper-sunk/30 px-4 py-3.5">
+            <AssistantMascot size={56} mood={mascotMood} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold">Evie · Ask the desk</h2>
+                <Badge variant={engineBadgeVariant} className="hover-pill">
+                  {activeMode === 'local' && !pending && <Database className="size-3" />}
+                  {engineLabel}
+                </Badge>
               </div>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">{statusLine}</p>
             </div>
-
-            {/* Subtle Offline Mode toggle switch for stage demos & instant local DB routing */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={effectiveOffline}
-              disabled={browserOffline || envOffline}
-              onClick={() => setManualOffline((prev) => !prev)}
-              title={
-                browserOffline
-                  ? 'Browser is currently offline — Local DB engine is active automatically'
-                  : envOffline
-                    ? 'AI_OFFLINE_MODE=true is enabled on the server'
-                    : 'Toggle Offline Mode to route directly to the live local DB engine'
-              }
-              className={cn(
-                'hover-pill inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-default',
-                effectiveOffline
-                  ? 'border-press/35 bg-press/10 text-press'
-                  : 'border-border bg-card text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <WifiOff className="size-3.5" />
-              <span>{browserOffline ? 'Offline (Auto)' : 'Offline Mode'}</span>
-              <span
-                aria-hidden
-                className={cn(
-                  'relative inline-flex h-4 w-7 items-center rounded-full transition-colors',
-                  effectiveOffline ? 'bg-press' : 'bg-muted-foreground/30',
-                )}
-              >
-                <span
-                  className={cn(
-                    'inline-block size-3 rounded-full bg-white shadow-xs transition-transform',
-                    effectiveOffline ? 'translate-x-3.5' : 'translate-x-0.5',
-                  )}
-                />
-              </span>
-            </button>
           </header>
 
           <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">

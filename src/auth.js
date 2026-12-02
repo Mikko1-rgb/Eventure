@@ -94,3 +94,13 @@ export function requireUser(...roles) {
     }
   };
 }
+
+// Strict organizer-only guard for destructive, financial, team, and broadcast actions.
+export function requireAdminOnly(message = 'Only workspace organizers can do that') {
+  return (req, res, next) => {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: message });
+    }
+    return next();
+  };
+}

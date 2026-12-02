@@ -808,6 +808,67 @@ try {
         })).status === 200,
     );
 
+    check('staff cannot delete events 403', (await call(`/api/events/${staffEvent.data.event.id}`, {
+      method: 'DELETE', cookie: staff.cookie,
+    })).status === 403);
+    check('staff cannot delete venues 403', (await call(`/api/venues/${venue.data.venue.id}`, {
+      method: 'DELETE', cookie: staff.cookie,
+    })).status === 403);
+    check('staff cannot modify budgets 403', (await call(`/api/events/${eventId}/budget`, {
+      method: 'POST', cookie: staff.cookie, body: { label: 'Sneaky', plannedCents: 100 },
+    })).status === 403);
+    check('staff cannot send announcements 403', (await call(`/api/events/${eventId}/announce`, {
+      method: 'POST', cookie: staff.cookie, body: { title: 'Unauthorized blast' },
+    })).status === 403);
+
+    check('overlapping venue booking is rejected 409', (await call('/api/events', {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Double Booked Event',
+        venueId: venue.data.venue.id,
+        startsAt: tomorrow(25),
+        endsAt: tomorrow(27),
+      },
+    })).status === 409);
+
+    check('overlapping agenda room slot is rejected 409', (await call(`/api/events/${eventId}/sessions`, {
+      method: 'POST', cookie: owner.cookie,
+      body: {
+        title: 'Conflicting Talk',
+        room: 'Main Hall',
+        startsAt: tomorrow(24),
+        endsAt: tomorrow(25),
+      },
+    })).status === 409);
+
+    const editedAttendee = await call(`/api/events/attendees/${waitingFive.data.attendee.id}`, {
+      method: 'PATCH', cookie: owner.cookie,
+      body: { attendee_name: 'Waiting Five Edited', company: 'Eventure Labs', ticket_type: 'vip' },
+    });
+    check(
+      'organizer can edit attendee details without re-issuing ticket',
+      editedAttendee.status === 200
+        && editedAttendee.data.attendee?.attendee_name === 'Waiting Five Edited'
+        && editedAttendee.data.attendee?.company === 'Eventure Labs'
+        && editedAttendee.data.attendee?.ticket_type === 'vip'
+        && editedAttendee.data.attendee?.ticket_code === waitingFive.data.attendee.ticket_code,
+      editedAttendee.data,
+    );
+
+    const targetedAnnouncement = await call(`/api/events/${eventId}/announce`, {
+      method: 'POST', cookie: owner.cookie,
+      body: { title: 'Waitlist update', body: 'We may open a second date.', audience: 'waitlisted', kind: 'info' },
+    });
+    const eventAfterAnnounce = await call(`/api/events/${eventId}`, { cookie: owner.cookie });
+    check(
+      'announcements support audience targeting and persist history',
+      targetedAnnouncement.status === 200
+        && targetedAnnouncement.data.audience === 'waitlisted'
+        && targetedAnnouncement.data.announcement?.title === 'Waitlist update'
+        && eventAfterAnnounce.data.announcements?.some((a) => a.title === 'Waitlist update' && a.audience === 'waitlisted'),
+      { targeted: targetedAnnouncement.data, history: eventAfterAnnounce.data?.announcements },
+    );
+
     const cancelEventTest = await call(`/api/events/${staffEvent.data.event.id}`, {
       method: 'PATCH', cookie: owner.cookie, body: { status: 'cancelled' },
     });

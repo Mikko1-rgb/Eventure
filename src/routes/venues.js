@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { query } from '../db.js';
-import { requireUser } from '../auth.js';
+import { requireAdminOnly, requireUser } from '../auth.js';
 import { httpError, requireFields } from '../lib.js';
 import { broadcastAnalytics } from '../notify.js';
 
 const router = Router();
+const adminOnly = requireAdminOnly('Only workspace organizers can delete venues');
 
 function nonNegativeInteger(value, label, fallback = 0) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -75,7 +76,7 @@ router.patch('/:id', requireUser('admin'), async (req, res) => {
   res.json({ venue: rows[0] });
 });
 
-router.delete('/:id', requireUser('admin'), async (req, res) => {
+router.delete('/:id', requireUser('admin'), adminOnly, async (req, res) => {
   const { rowCount } = await query('delete from venues where id = $1', [req.params.id]);
   if (rowCount === 0) throw httpError(404, 'Venue not found');
   await broadcastAnalytics();

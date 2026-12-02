@@ -20,6 +20,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { money, toCents } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/session';
 
 function VenueDialog({ open, onOpenChange, venue, onSaved }) {
   const [error, setError] = useState('');
@@ -124,6 +125,8 @@ function VenueDialog({ open, onOpenChange, venue, onSaved }) {
 }
 
 export default function VenuesPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const list = useApi('/api/venues');
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -182,15 +185,17 @@ export default function VenuesPage() {
                   <Button variant="ghost" size="icon" className="size-7" onClick={() => setEditing(venue)} aria-label={`Edit ${venue.name}`}>
                     <Pencil />
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 text-muted-foreground hover:text-destructive"
-                    onClick={() => remove(venue)}
-                    aria-label={`Remove ${venue.name}`}
-                  >
-                    <Trash2 />
-                  </Button>
+                  {isAdmin && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
+                      onClick={() => remove(venue)}
+                      aria-label={`Remove ${venue.name}`}
+                    >
+                      <Trash2 />
+                    </Button>
+                  )}
                 </div>
               </div>
 

@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { query, withTransaction } from '../db.js';
-import { isOrganizerRole, requireUser } from '../auth.js';
+import { isOrganizerRole, requireAdminOnly, requireUser } from '../auth.js';
 import { httpError, requireFields, parseDate, slugify, toInt, EVENT_STATUSES, BUDGET_CATEGORIES, TICKET_TYPES } from '../lib.js';
 import { broadcastAnalytics, notify } from '../notify.js';
 import { deliverAnnouncementEmails, deliverTicketEmail } from '../mail.js';
 import { createRegistration, attendanceFor, removeRegistration, deliverWaitlistPromotion, updateRegistration } from '../registrations.js';
 
 const router = Router();
+const adminDeleteEvent = requireAdminOnly('Only workspace organizers can delete events');
+const adminAnnounce = requireAdminOnly('Only workspace organizers can send event announcements');
+const adminBudget = requireAdminOnly('Only workspace organizers can modify event budgets');
+const ANNOUNCEMENT_AUDIENCES = ['confirmed', 'waitlisted', 'checked_in', 'all'];
 
 function parseCapacity(value, label, fallback = null) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -16,6 +20,43 @@ function parseCapacity(value, label, fallback = null) {
     throw httpError(400, `${label} must be a whole number zero or more`);
   }
   return capacity;
+}
+
+async function assertNoVenueConflict(runner, { venueId, startsAt, endsAt, status = 'draft', excludeEventId = null }) {
+  if (!venueId || status === 'cancelled') return;
+  const { rows } = await runner.query(
+    `select id, title
+       from events
+      where venue_id = $1
+        and status <> 'cancelled'
+        and ($2::uuid is null or id <> $2)
+        and starts_at < $4
+        and ends_at > $3
+      limit 1`,
+    [venueId, excludeEventId, startsAt, endsAt],
+  );
+  if (rows[0]) {
+    throw httpError(409, `Venue is already booked by "${rows[0].title}" during that time`);
+  }
+}
+
+async function assertNoRoomConflict(runner, { eventId, room, startsAt, endsAt, excludeSessionId = null }) {
+  const cleanRoom = String(room ?? '').trim();
+  if (!cleanRoom) return;
+  const { rows } = await runner.query(
+    `select id, title
+       from event_sessions
+      where event_id = $1
+        and lower(trim(room)) = lower($2)
+        and ($3::uuid is null or id <> $3)
+        and starts_at < $5
+        and ends_at > $4
+      limit 1`,
+    [eventId, cleanRoom, excludeSessionId, startsAt, endsAt],
+  );
+  if (rows[0]) {
+    throw httpError(409, `Room "${cleanRoom}" is already booked for "${rows[0].title}" during that time`);
+  }
 }
 
 const EVENT_COLUMNS = `
@@ -77,7 +118,7 @@ router.get('/:id', requireUser(), async (req, res) => {
   const sessionFields = isOrganizerRole(req.user.role)
     ? 'id, event_id, title, starts_at, ends_at, room, speaker, capacity, notes, created_at'
     : 'id, event_id, title, starts_at, ends_at, room, speaker, created_at';
-  const [sessions, budget, mine, attendance] = await Promise.all([
+  const [sessions, budget, mine, attendance, announcements] = await Promise.all([
     query(`select ${sessionFields} from event_sessions where event_id = $1 order by starts_at`, [event.id]),
     query('select * from budget_items where event_id = $1 order by created_at', [event.id]),
     query(
@@ -86,6 +127,17 @@ router.get('/:id', requireUser(), async (req, res) => {
       [event.id, req.user.id],
     ),
     attendanceFor(event.id),
+    isOrganizerRole(req.user.role)
+      ? query(
+          `select a.*, u.full_name as sender_name
+             from event_announcements a
+             left join users u on u.id = a.sent_by
+            where a.event_id = $1
+            order by a.created_at desc
+            limit 20`,
+          [event.id],
+        )
+      : Promise.resolve({ rows: [] }),
   ]);
 
   res.json({
@@ -94,6 +146,7 @@ router.get('/:id', requireUser(), async (req, res) => {
     budget: budget.rows,
     myRegistration: mine.rows[0] ?? null,
     attendance: attendance,
+    announcements: announcements.rows,
   });
 });
 
@@ -103,6 +156,10 @@ router.post('/', requireUser('admin'), async (req, res) => {
   const startsAt = parseDate(body.startsAt, 'Start');
   const endsAt = parseDate(body.endsAt, 'End');
   if (endsAt <= startsAt) throw httpError(400, 'The end has to come after the start');
+
+  const status = EVENT_STATUSES.includes(body.status) ? body.status : 'draft';
+  const venueId = body.venueId || null;
+  await assertNoVenueConflict({ query }, { venueId, startsAt, endsAt, status });
 
   const slug = `${slugify(body.title)}-${crypto.randomBytes(3).toString('hex')}`;
   const { rows } = await query(
@@ -117,12 +174,12 @@ router.post('/', requireUser('admin'), async (req, res) => {
       body.summary ?? null,
       body.description ?? null,
       body.category ?? 'conference',
-      body.venueId || null,
+      venueId,
       req.user.id,
       startsAt,
       endsAt,
       parseCapacity(body.capacity, 'Event capacity', 100),
-      EVENT_STATUSES.includes(body.status) ? body.status : 'draft',
+      status,
       body.accent ?? 'indigo',
     ],
   );
@@ -144,6 +201,13 @@ router.post('/:id/duplicate', requireUser('admin'), async (req, res) => {
     const { rows: sourceRows } = await client.query('select * from events where id = $1 for share', [req.params.id]);
     const source = sourceRows[0];
     if (!source) throw httpError(404, 'Event not found');
+
+    await assertNoVenueConflict(client, {
+      venueId: source.venue_id,
+      startsAt,
+      endsAt,
+      status: 'draft',
+    });
 
     const { rows } = await client.query(
       `insert into events
@@ -203,7 +267,7 @@ router.patch('/:id', requireUser('admin'), async (req, res) => {
 
   const { event, promoted } = await withTransaction(async (client) => {
     const { rows: existingRows } = await client.query(
-      'select starts_at, ends_at, capacity from events where id = $1 for update',
+      'select starts_at, ends_at, capacity, venue_id, status from events where id = $1 for update',
       [req.params.id],
     );
     const existing = existingRows[0];
@@ -214,6 +278,16 @@ router.patch('/:id', requireUser('admin'), async (req, res) => {
     const nextStart = startsAt ?? new Date(existing.starts_at);
     const nextEnd = endsAt ?? new Date(existing.ends_at);
     if (nextEnd <= nextStart) throw httpError(400, 'The end has to come after the start');
+
+    const nextVenueId = hasVenueId ? venueId : existing.venue_id;
+    const nextStatus = EVENT_STATUSES.includes(body.status) ? body.status : existing.status;
+    await assertNoVenueConflict(client, {
+      venueId: nextVenueId,
+      startsAt: nextStart,
+      endsAt: nextEnd,
+      status: nextStatus,
+      excludeEventId: req.params.id,
+    });
 
     const { rows } = await client.query(
       `update events set
@@ -288,7 +362,7 @@ router.patch('/:id', requireUser('admin'), async (req, res) => {
   });
 });
 
-router.delete('/:id', requireUser('admin'), async (req, res) => {
+router.delete('/:id', requireUser('admin'), adminDeleteEvent, async (req, res) => {
   const { rowCount } = await query('delete from events where id = $1', [req.params.id]);
   if (rowCount === 0) throw httpError(404, 'Event not found');
   await broadcastAnalytics();
@@ -297,18 +371,30 @@ router.delete('/:id', requireUser('admin'), async (req, res) => {
 
 // --- announcements ---------------------------------------------------------
 
-router.post('/:id/announce', requireUser('admin'), async (req, res) => {
-  const { title, body, kind } = req.body ?? {};
+router.post('/:id/announce', requireUser('admin'), adminAnnounce, async (req, res) => {
+  const { title, body, kind, audience = 'confirmed' } = req.body ?? {};
   requireFields(req.body ?? {}, ['title']);
+  if (!ANNOUNCEMENT_AUDIENCES.includes(audience)) {
+    throw httpError(400, 'Unknown announcement audience');
+  }
 
   const { rows: eventRows } = await query('select id, title from events where id = $1', [req.params.id]);
   const event = eventRows[0];
   if (!event) throw httpError(404, 'Event not found');
 
+  const audienceFilter =
+    audience === 'waitlisted'
+      ? "status = 'waitlisted'"
+      : audience === 'checked_in'
+        ? "status <> 'cancelled' and checked_in_at is not null"
+        : audience === 'all'
+          ? "status <> 'cancelled'"
+          : "status in ('confirmed', 'pending')";
+
   const { rows } = await query(
     `select id, user_id, attendee_name, attendee_email, ticket_code
        from registrations
-      where event_id = $1 and status in ('confirmed', 'pending')`,
+      where event_id = $1 and ${audienceFilter}`,
     [req.params.id],
   );
 
@@ -331,7 +417,28 @@ router.post('/:id/announce', requireUser('admin'), async (req, res) => {
     kind: kind ?? 'info',
   });
 
+  const safeKind = ['info', 'success', 'warning', 'alert'].includes(kind) ? kind : 'info';
+  const { rows: savedRows } = await query(
+    `insert into event_announcements
+       (event_id, sent_by, audience, title, body, kind, recipient_count, emailed_count, failed_count)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     returning *`,
+    [
+      req.params.id,
+      req.user.id,
+      audience,
+      String(title).trim(),
+      body ? String(body).trim() : null,
+      safeKind,
+      delivery.total,
+      delivery.sent,
+      delivery.failed,
+    ],
+  );
+
   res.json({
+    announcement: savedRows[0],
+    audience,
     total: delivery.total,
     sent: delivery.sent,
     failed: delivery.failed,
@@ -350,6 +457,9 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
   const endsAt = parseDate(body.endsAt, 'Session end');
   if (endsAt <= startsAt) throw httpError(400, 'The session end has to come after its start');
   const capacity = parseCapacity(body.capacity, 'Room capacity');
+  const room = body.room ? String(body.room).trim() || null : null;
+
+  await assertNoRoomConflict({ query }, { eventId: req.params.id, room, startsAt, endsAt });
 
   const { rows } = await query(
     `insert into event_sessions (event_id, title, starts_at, ends_at, room, speaker, capacity, notes)
@@ -359,7 +469,7 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
       String(body.title).trim(),
       startsAt,
       endsAt,
-      body.room ?? null,
+      room,
       body.speaker ?? null,
       capacity,
       body.notes ?? null,
@@ -370,7 +480,7 @@ router.post('/:id/sessions', requireUser('admin'), async (req, res) => {
 
 router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
   const body = req.body ?? {};
-  const { rows: existingRows } = await query('select starts_at, ends_at from event_sessions where id = $1', [
+  const { rows: existingRows } = await query('select event_id, room, starts_at, ends_at from event_sessions where id = $1', [
     req.params.sessionId,
   ]);
   const existing = existingRows[0];
@@ -384,6 +494,18 @@ router.patch('/sessions/:sessionId', requireUser('admin'), async (req, res) => {
 
   const hasCapacity = Object.hasOwn(body, 'capacity');
   const capacity = parseCapacity(body.capacity, 'Room capacity');
+  const nextRoom = body.room !== undefined ? String(body.room ?? '').trim() || null : existing.room;
+
+  await assertNoRoomConflict(
+    { query },
+    {
+      eventId: existing.event_id,
+      room: nextRoom,
+      startsAt: nextStart,
+      endsAt: nextEnd,
+      excludeSessionId: req.params.sessionId,
+    },
+  );
 
   const { rows } = await query(
     `update event_sessions set
@@ -432,7 +554,7 @@ function parseBudgetCents(value, label) {
   return cents;
 }
 
-router.post('/:id/budget', requireUser('admin'), async (req, res) => {
+router.post('/:id/budget', requireUser('admin'), adminBudget, async (req, res) => {
   const body = req.body ?? {};
   const label = String(body.label ?? '').trim();
   if (!label) throw httpError(400, 'Missing required field: label');
@@ -450,7 +572,7 @@ router.post('/:id/budget', requireUser('admin'), async (req, res) => {
   res.status(201).json({ item: rows[0] });
 });
 
-router.patch('/budget/:itemId', requireUser('admin'), async (req, res) => {
+router.patch('/budget/:itemId', requireUser('admin'), adminBudget, async (req, res) => {
   const body = req.body ?? {};
   let label = null;
   if (body.label !== undefined) {
@@ -488,7 +610,7 @@ router.patch('/budget/:itemId', requireUser('admin'), async (req, res) => {
   res.json({ item: rows[0] });
 });
 
-router.delete('/budget/:itemId', requireUser('admin'), async (req, res) => {
+router.delete('/budget/:itemId', requireUser('admin'), adminBudget, async (req, res) => {
   const { rowCount } = await query('delete from budget_items where id = $1', [req.params.itemId]);
   if (rowCount === 0) throw httpError(404, 'Budget line not found');
   await broadcastAnalytics();

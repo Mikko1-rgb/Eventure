@@ -1,18 +1,12 @@
 import { Router } from 'express';
 import { query } from '../db.js';
-import { hashPassword, requireUser } from '../auth.js';
+import { hashPassword, requireAdminOnly, requireUser } from '../auth.js';
 import { httpError } from '../lib.js';
 
 const router = Router();
+const adminOnly = requireAdminOnly('Only organizers can manage team accounts');
 
-function requireAdminOnly(req, _res, next) {
-  if (req.user?.role !== 'admin') {
-    return next(httpError(403, 'Only organizers can manage team accounts'));
-  }
-  return next();
-}
-
-router.get('/', requireUser('admin'), requireAdminOnly, async (_req, res) => {
+router.get('/', requireUser('admin'), adminOnly, async (_req, res) => {
   const { rows } = await query(`
     select u.id, u.email, u.full_name, u.role, u.created_at,
       (select count(*) from registrations r where r.user_id = u.id and r.status <> 'cancelled')::int as registrations
@@ -23,7 +17,7 @@ router.get('/', requireUser('admin'), requireAdminOnly, async (_req, res) => {
   res.json({ users: rows });
 });
 
-router.post('/', requireUser('admin'), requireAdminOnly, async (req, res) => {
+router.post('/', requireUser('admin'), adminOnly, async (req, res) => {
   const { email, password, fullName, role = 'staff' } = req.body ?? {};
   if (!email || !password || !fullName) {
     throw httpError(400, 'Name, email and password are all required');
@@ -50,7 +44,7 @@ router.post('/', requireUser('admin'), requireAdminOnly, async (req, res) => {
   res.status(201).json({ user: rows[0] });
 });
 
-router.patch('/:id/role', requireUser('admin'), requireAdminOnly, async (req, res) => {
+router.patch('/:id/role', requireUser('admin'), adminOnly, async (req, res) => {
   const role = req.body?.role;
   if (!['admin', 'staff'].includes(role)) throw httpError(400, 'Role must be admin or staff');
   if (req.params.id === req.user.id && role !== 'admin') {
@@ -65,7 +59,7 @@ router.patch('/:id/role', requireUser('admin'), requireAdminOnly, async (req, re
   res.json({ user: rows[0] });
 });
 
-router.delete('/:id', requireUser('admin'), requireAdminOnly, async (req, res) => {
+router.delete('/:id', requireUser('admin'), adminOnly, async (req, res) => {
   if (req.params.id === req.user.id) {
     throw httpError(400, 'You cannot remove your own account');
   }

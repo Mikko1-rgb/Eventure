@@ -182,14 +182,16 @@ export default function AppShell() {
 
   return (
     <div className="min-h-dvh lg:pl-[248px]">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col bg-rail px-4 py-5 lg:flex">
-        <Wordmark />
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col overflow-x-hidden overflow-y-auto bg-rail px-4 py-5 lg:flex">
+        <div className="shrink-0">
+          <Wordmark />
+        </div>
 
-        <nav className="mt-8 grid gap-0.5" aria-label="Main">
+        <nav className="mt-7 flex flex-col gap-0.5" aria-label="Main">
           {nav.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={linkClasses}>
               <item.icon className="size-4 shrink-0 transition-transform duration-180 group-hover:scale-105" />
-              <span className="flex-1 truncate">{item.label}</span>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
               <ChevronRight
                 className="size-3.5 shrink-0 opacity-0 transition-all duration-180 group-hover:translate-x-0.5 group-hover:opacity-60"
                 aria-hidden
@@ -198,19 +200,19 @@ export default function AppShell() {
           ))}
         </nav>
 
-        <div className="mt-auto grid gap-3">
+        <div className="mt-auto flex shrink-0 flex-col gap-2.5 pt-4">
           <NavLink
             to="/app/assistant"
             className={({ isActive }) =>
               cn(
-                'group flex items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-all duration-200 ease-out',
+                'group flex w-full min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-all duration-200 ease-out',
                 isActive
                   ? 'border-rose/40 bg-sidebar-accent text-sidebar-foreground shadow-[0_8px_24px_-16px_rgba(245,64,110,0.55)]'
                   : 'border-sidebar-border bg-sidebar-accent/45 text-sidebar-foreground/85 hover:-translate-y-0.5 hover:border-sidebar-foreground/25 hover:bg-sidebar-accent',
               )
             }
           >
-            <AssistantMascot size={36} interactive />
+            <AssistantMascot size={32} interactive />
             <span className="min-w-0 flex-1 leading-tight">
               <span className="block truncate text-xs font-semibold text-sidebar-foreground">Ask Evie</span>
               <span className="block truncate text-[11px] text-sidebar-foreground/55">AI ops companion</span>
@@ -221,23 +223,23 @@ export default function AppShell() {
             />
           </NavLink>
 
-          <div className="flex items-center gap-2 rounded-md border border-sidebar-border px-2.5 py-2 text-[11px] text-sidebar-foreground/60">
-            <span className={cn('size-1.5 rounded-full', isOrganizerAccount ? 'pulse-dot' : 'bg-sidebar-foreground/30')} />
-            {isOrganizerAccount ? 'Live data connected' : 'Signed in'}
+          <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-sidebar-border px-2.5 py-2 text-[11px] text-sidebar-foreground/60">
+            <span className={cn('size-1.5 shrink-0 rounded-full', isOrganizerAccount ? 'pulse-dot' : 'bg-sidebar-foreground/30')} />
+            <span className="min-w-0 truncate">{isOrganizerAccount ? 'Live data connected' : 'Signed in'}</span>
           </div>
 
-          <div className="flex items-center gap-2.5 border-t border-sidebar-border pt-3">
+          <div className="flex w-full min-w-0 items-center gap-2.5 border-t border-sidebar-border pt-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-sidebar-accent text-xs font-semibold text-sidebar-foreground">
               {initials(user?.full_name)}
             </span>
-            <span className="min-w-0 leading-tight">
+            <span className="min-w-0 flex-1 leading-tight" title={`${user?.full_name ?? ''} (${user?.email ?? ''})`}>
               <span className="block truncate text-xs font-medium text-sidebar-foreground">{user?.full_name}</span>
               <span className="block truncate text-[11px] text-sidebar-foreground/55">{user?.email}</span>
             </span>
             <Button
               variant="ghost"
               size="icon"
-              className="ml-auto size-8 text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              className="size-8 shrink-0 text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
               onClick={handleSignOut}
               aria-label="Sign out"
             >

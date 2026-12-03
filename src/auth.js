@@ -32,6 +32,7 @@ const hashToken = (token) => crypto.createHash('sha256').update(token).digest('h
 export async function createSession(res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  await query('delete from sessions where expires_at <= now()');
   await query(
     'insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)',
     [hashToken(token), userId, expiresAt],
@@ -91,5 +92,15 @@ export function requireUser(...roles) {
     } catch (err) {
       return next(err);
     }
+  };
+}
+
+// Strict organizer-only guard for destructive, financial, team, and broadcast actions.
+export function requireAdminOnly(message = 'Only workspace organizers can do that') {
+  return (req, res, next) => {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: message });
+    }
+    return next();
   };
 }

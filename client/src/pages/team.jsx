@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ShieldCheck, UserPlus } from 'lucide-react';
+import { ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ErrorNote, PageHeader, PageLoading } from '@/components/shared.jsx';
@@ -123,6 +123,19 @@ export default function TeamPage() {
     }
   }
 
+  async function removeMember(person) {
+    if (!window.confirm(`Remove ${person.full_name} (${person.email}) from the team? Their active sessions will end immediately.`)) {
+      return;
+    }
+    try {
+      await api(`/api/users/${person.id}`, { method: 'DELETE' });
+      toast.success(`${person.full_name} removed from team`);
+      list.reload();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
   return (
     <div className="reveal">
       <PageHeader
@@ -149,6 +162,7 @@ export default function TeamPage() {
                 <TableHead className="text-right">Registrations</TableHead>
                 <TableHead>Joined</TableHead>
                 <TableHead className="w-44">Access</TableHead>
+                <TableHead className="w-12" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -191,6 +205,20 @@ export default function TeamPage() {
                         <SelectItem value="staff">Staff</SelectItem>
                       </SelectContent>
                     </Select>
+                  </TableCell>
+                  <TableCell>
+                    {person.id !== user?.id && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => removeMember(person)}
+                        aria-label={`Remove ${person.full_name}`}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

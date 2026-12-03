@@ -59,14 +59,37 @@ router.get('/all', requireUser('admin'), async (req, res) => {
     params.push(`%${String(req.query.q).trim()}%`);
     where.push(`(r.attendee_name ilike $${params.length} or r.attendee_email ilike $${params.length} or r.ticket_code ilike $${params.length})`);
   }
-  const { rows } = await query(
-    `select r.*, e.title as event_title, e.starts_at
-       from registrations r join events e on e.id = r.event_id
-      ${where.length ? `where ${where.join(' and ')}` : ''}
-      order by r.created_at desc limit 500`,
-    params,
-  );
-  res.json({ registrations: rows });
+  const whereSql = where.length ? `where ${where.join(' and ')}` : '';
+  const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 500));
+  const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+
+  const [listRes, statsRes] = await Promise.all([
+    query(
+      `select r.*, e.title as event_title, e.starts_at
+         from registrations r join events e on e.id = r.event_id
+        ${whereSql}
+        order by r.created_at desc
+        limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, limit, offset],
+    ),
+    query(
+      `select
+         count(*)::int as total,
+         count(*) filter (where r.checked_in_at is not null and r.checked_out_at is null)::int as checked_in,
+         count(*) filter (where r.status = 'waitlisted')::int as waitlisted
+       from registrations r
+       ${whereSql}`,
+      params,
+    ),
+  ]);
+
+  const stats = statsRes.rows[0] ?? { total: 0, checked_in: 0, waitlisted: 0 };
+  res.json({
+    registrations: listRes.rows,
+    total: stats.total,
+    checkedIn: stats.checked_in,
+    waitlisted: stats.waitlisted,
+  });
 });
 
 router.get('/:id', requireUser(), async (req, res) => {

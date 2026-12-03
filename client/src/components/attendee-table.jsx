@@ -1,10 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, CircleCheck, MoreHorizontal, Ticket, Trash2, Undo2 } from 'lucide-react';
+import { Ban, CircleCheck, Mail, MoreHorizontal, Pencil, Ticket, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,18 +21,117 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { dateTime, statusLabel, statusTone } from '@/lib/format';
 
+const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 'staff'];
+
+function EditAttendeeDialog({ attendee, open, onOpenChange, onSaved }) {
+  const [ticketType, setTicketType] = useState(attendee?.ticket_type ?? 'general');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    setTicketType(TICKET_TYPES.includes(attendee?.ticket_type) ? attendee.ticket_type : 'general');
+    setError('');
+  }, [attendee, open]);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!attendee) return;
+    setPending(true);
+    setError('');
+    const form = new FormData(event.currentTarget);
+    try {
+      await api(`/api/events/attendees/${attendee.id}`, {
+        method: 'PATCH',
+        body: {
+          attendee_name: String(form.get('name') ?? '').trim(),
+          attendee_email: String(form.get('email') ?? '').trim(),
+          company: String(form.get('company') ?? '').trim() || null,
+          ticket_type: ticketType,
+        },
+      });
+      toast.success('Attendee updated');
+      onOpenChange(false);
+      onSaved?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit attendee</DialogTitle>
+          <DialogDescription>Fix a name or email typo, update company, or change ticket tier without re-issuing a ticket.</DialogDescription>
+        </DialogHeader>
+        <form key={attendee?.id ?? (open ? 'open' : 'closed')} className="grid gap-4" onSubmit={submit}>
+          <div className="grid gap-1.5">
+            <Label htmlFor="edit-attendee-name">Name</Label>
+            <Input id="edit-attendee-name" name="name" defaultValue={attendee?.attendee_name ?? ''} required autoFocus />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="edit-attendee-email">Email</Label>
+            <Input id="edit-attendee-email" name="email" type="email" defaultValue={attendee?.attendee_email ?? ''} required />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="edit-attendee-company">Company</Label>
+              <Input id="edit-attendee-company" name="company" defaultValue={attendee?.company ?? ''} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label>Ticket type</Label>
+              <Select value={ticketType} onValueChange={setTicketType}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TICKET_TYPES.map((value) => (
+                    <SelectItem key={value} value={value} className="capitalize">
+                      {value}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? 'Saving…' : 'Save changes'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function AttendeeTable({ attendees, showEvent = false, onChanged }) {
   const [busy, setBusy] = useState(null);
+  const [editing, setEditing] = useState(null);
 
   async function act(registration, run, successMessage) {
     setBusy(registration.id);
     try {
       const result = await run();
-      toast.success(typeof successMessage === 'function' ? successMessage(result) : successMessage);
+      const message = typeof successMessage === 'function' ? successMessage(result) : successMessage;
+      if (message && typeof message === 'object' && 'type' in message) {
+        toast[message.type](message.text);
+      } else {
+        toast.success(message);
+      }
       onChanged?.();
     } catch (err) {
       toast.error(err.message);
@@ -42,6 +149,7 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
   }
 
   return (
+    <>
     <Table>
       <TableHeader>
         <TableRow>
@@ -130,6 +238,25 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
                         <Ticket /> View ticket
                       </Link>
                     </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setEditing(person)}>
+                      <Pencil /> Edit details
+                    </DropdownMenuItem>
+                    {person.status !== 'cancelled' && (
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          act(
+                            person,
+                            () => api(`/api/registrations/${person.id}/resend`, { method: 'POST' }),
+                            (res) =>
+                              res?.emailDelivery?.sent
+                                ? { type: 'success', text: `Ticket emailed to ${person.attendee_email}` }
+                                : { type: 'warning', text: res?.emailDelivery?.message ?? 'Email could not be sent' },
+                          )
+                        }
+                      >
+                        <Mail /> Resend ticket email
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                     {person.status !== 'cancelled' && (
                       <>
@@ -142,7 +269,12 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
                                   method: 'PATCH',
                                   body: { status: person.status === 'waitlisted' ? 'confirmed' : 'waitlisted' },
                                 }),
-                              person.status === 'waitlisted' ? 'Moved to confirmed' : 'Moved to the waitlist',
+                              (res) => {
+                                if (person.status === 'waitlisted') return 'Moved to confirmed';
+                                return res?.promoted
+                                  ? `Moved to waitlist · ${res.promotedAttendee} moved off waitlist`
+                                  : 'Moved to the waitlist';
+                              },
                             )
                           }
                         >
@@ -187,5 +319,12 @@ export default function AttendeeTable({ attendees, showEvent = false, onChanged 
         })}
       </TableBody>
     </Table>
+    <EditAttendeeDialog
+      attendee={editing}
+      open={Boolean(editing)}
+      onOpenChange={(open) => !open && setEditing(null)}
+      onSaved={onChanged}
+    />
+    </>
   );
 }

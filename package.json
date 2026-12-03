@@ -19,6 +19,7 @@
     "test": "node test/smoke.test.mjs",
     "db": "node scripts/dev-db.js",
     "seed": "node scripts/seed.js",
+    "seed:demo": "node scripts/seed-demo.js",
     "db:reset": "node -e \"require('node:fs').rmSync('.pgdata',{recursive:true,force:true})\""
   },
   "dependencies": {

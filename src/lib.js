@@ -63,3 +63,33 @@ export function countSeatsInLayout(layout) {
   }
   return total;
 }
+
+// Lightweight zero-dependency sliding-window rate limiter keyed by client IP.
+export function rateLimit({ windowMs = 15 * 60 * 1000, max = 30, message = 'Too many requests, try again shortly' } = {}) {
+  const hits = new Map();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const windowStart = now - windowMs;
+
+    if (hits.size > 500) {
+      for (const [key, timestamps] of hits) {
+        if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= windowStart) {
+          hits.delete(key);
+        }
+      }
+    }
+
+    const recent = (hits.get(ip) ?? []).filter((ts) => ts > windowStart);
+    if (recent.length >= max) {
+      const retryAfter = Math.max(1, Math.ceil((recent[0] + windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: message });
+    }
+
+    recent.push(now);
+    hits.set(ip, recent);
+    return next();
+  };
+}

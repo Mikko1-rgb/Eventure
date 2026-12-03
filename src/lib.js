@@ -46,6 +46,24 @@ export const TICKET_TYPES = ['general', 'vip', 'student', 'speaker', 'press', 's
 export const BUDGET_CATEGORIES = ['venue', 'catering', 'av', 'marketing', 'staffing', 'logistics', 'other'];
 export const EVENT_CATEGORIES = ['conference', 'workshop', 'meetup', 'festival', 'concert', 'expo', 'sports', 'other'];
 
+export function countSeatsInLayout(layout) {
+  if (!layout || typeof layout !== 'object' || !Array.isArray(layout.items)) return 0;
+  let total = 0;
+  for (const item of layout.items) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.type === 'chair_row') {
+      const cols = Math.max(1, Math.min(24, Number(item.seatCount) || 8));
+      const rows = Math.max(1, Math.min(12, Number(item.rowCount) || 1));
+      total += cols * rows;
+    } else if (item.type === 'chair') {
+      total += 1;
+    } else if (item.type === 'round_table' || item.type === 'rect_table') {
+      total += Math.max(2, Math.min(12, Number(item.seatCount) || 6));
+    }
+  }
+  return total;
+}
+
 // Lightweight zero-dependency sliding-window rate limiter keyed by client IP.
 export function rateLimit({ windowMs = 15 * 60 * 1000, max = 30, message = 'Too many requests, try again shortly' } = {}) {
   const hits = new Map();
@@ -55,7 +73,6 @@ export function rateLimit({ windowMs = 15 * 60 * 1000, max = 30, message = 'Too 
     const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     const windowStart = now - windowMs;
 
-    // Periodically sweep expired buckets so long-running servers stay bounded.
     if (hits.size > 500) {
       for (const [key, timestamps] of hits) {
         if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= windowStart) {

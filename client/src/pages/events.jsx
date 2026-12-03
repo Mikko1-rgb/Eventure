@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, Box, Link2, Plus, ScanLine, Search } from 'lucide-react';
+import { toast } from 'sonner';
 
 import EventFormDialog from '@/components/event-form.jsx';
 import { Empty, ErrorNote, EventTicket, PageHeader, PageLoading } from '@/components/shared.jsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useApi } from '@/lib/hooks';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { isOrganizer, useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -16,7 +17,6 @@ const STATUS_FILTERS = [
   ['published', 'Published'],
   ['live', 'Live'],
   ['completed', 'Completed'],
-  ['cancelled', 'Cancelled'],
 ];
 
 export default function EventsPage() {
@@ -42,6 +42,21 @@ export default function EventsPage() {
   const venues = useApi('/api/venues');
   const events = list.data?.events ?? [];
 
+  const reloadList = list.reload;
+  useAnalyticsStream({
+    onSeatBooked: () => reloadList(),
+  });
+
+  async function copyInvite(event) {
+    const url = `${window.location.origin}/invite/${encodeURIComponent(event.slug)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(`Invite link copied for ${event.title}`);
+    } catch {
+      toast.error('Could not copy the invite link');
+    }
+  }
+
   return (
     <div className="reveal">
       <PageHeader
@@ -53,7 +68,7 @@ export default function EventsPage() {
       >
         {isOrganizerAccount && (
           <Button size="sm" className="group" onClick={() => setCreating(true)}>
-            <Plus className="transition-transform duration-200 group-hover:scale-105" /> New event
+            <Plus className="transition-transform duration-200 group-hover:rotate-90" /> New event
           </Button>
         )}
       </PageHeader>
@@ -65,23 +80,22 @@ export default function EventsPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search events or venues"
-            className="pl-8 transition-colors hover:border-primary/40"
+            className="pl-8"
             aria-label="Search events"
           />
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1">
           {STATUS_FILTERS.map(([value, label]) => (
             <button
               key={value}
               type="button"
               onClick={() => setStatus(value)}
-              aria-pressed={status === value}
               className={cn(
-                'hover-pill cursor-pointer rounded-full border px-3 py-1.5 text-xs',
+                'hover-pill rounded-full border px-3 py-1.5 text-xs',
                 status === value
-                  ? 'border-cobalt/35 bg-cobalt/10 font-medium text-cobalt shadow-[0_1px_4px_-1px_rgba(43,63,224,0.18)]'
-                  : 'border-border bg-card/60 text-muted-foreground hover:bg-accent hover:text-foreground',
+                  ? 'border-cobalt/35 bg-cobalt/10 font-medium text-cobalt'
+                  : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
               {label}
@@ -113,8 +127,43 @@ export default function EventsPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {events.map((event) => (
-            <EventTicket key={event.id} event={event} href={`/app/events/${event.id}`}>
-            </EventTicket>
+            <EventTicket
+              key={event.id}
+              event={event}
+              href={`/app/events/${event.id}`}
+              actions={
+                <>
+                  {(event.totalSeats ?? 0) > 0 && (
+                    <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs text-cobalt" title="Open Live 3D Seat Map">
+                      <Link to={`/app/events/${event.id}?tab=seats`} aria-label={`Live 3D Seats for ${event.title}`}>
+                        <Box className="size-3.5" /> 3D
+                      </Link>
+                    </Button>
+                  )}
+                  <Button asChild variant="ghost" size="icon" className="size-7" title="Open door desk">
+                    <Link to="/app/desk" aria-label={`Door desk for ${event.title}`}>
+                      <ScanLine className="size-3.5" />
+                    </Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    title="Copy public invite link"
+                    aria-label={`Copy invite link for ${event.title}`}
+                    onClick={() => copyInvite(event)}
+                  >
+                    <Link2 className="size-3.5" />
+                  </Button>
+                  <Button asChild variant="outline" size="sm" className="h-7 px-2.5 text-xs">
+                    <Link to={`/app/events/${event.id}`}>
+                      Open <ArrowRight className="size-3" />
+                    </Link>
+                  </Button>
+                </>
+              }
+            />
           ))}
         </div>
       )}

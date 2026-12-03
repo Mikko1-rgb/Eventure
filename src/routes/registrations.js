@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { isOrganizerRole, requireUser } from '../auth.js';
-import { httpError, requireFields, toInt } from '../lib.js';
-import { ticketQrDataUrl, deliverTicketEmail } from '../mail.js';
+import {
+  feedbackForRegistration,
+  feedbackSummaryForEvent,
+  upsertFeedback,
+  validateFeedbackInput,
+} from '../feedback.js';
+import { httpError, requireFields } from '../lib.js';
+import { ticketQrDataUrl } from '../mail.js';
 import { broadcastAnalytics } from '../notify.js';
 import { createRegistration, cancelRegistration, deliverWaitlistPromotion } from '../registrations.js';
 
@@ -53,69 +59,42 @@ router.get('/all', requireUser('admin'), async (req, res) => {
     params.push(`%${String(req.query.q).trim()}%`);
     where.push(`(r.attendee_name ilike $${params.length} or r.attendee_email ilike $${params.length} or r.ticket_code ilike $${params.length})`);
   }
+  const whereSql = where.length ? `where ${where.join(' and ')}` : '';
+  const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 500));
+  const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
 
-  const limit = Math.min(500, Math.max(1, toInt(req.query.limit, 100)));
-  const offset = Math.max(0, toInt(req.query.offset, 0));
-  const whereClause = where.length ? `where ${where.join(' and ')}` : '';
-
-  const [listResult, summaryResult] = await Promise.all([
+  const [listRes, statsRes] = await Promise.all([
     query(
       `select r.*, e.title as event_title, e.starts_at
          from registrations r join events e on e.id = r.event_id
-        ${whereClause}
+        ${whereSql}
         order by r.created_at desc
         limit $${params.length + 1} offset $${params.length + 2}`,
       [...params, limit, offset],
     ),
     query(
-      `select count(*)::int as total,
-              count(*) filter (where r.checked_in_at is not null and r.checked_out_at is null)::int as checked_in,
-              count(*) filter (where r.status = 'waitlisted')::int as waitlisted
-         from registrations r
-        ${whereClause}`,
+      `select
+         count(*)::int as total,
+         count(*) filter (where r.checked_in_at is not null and r.checked_out_at is null)::int as checked_in,
+         count(*) filter (where r.status = 'waitlisted')::int as waitlisted
+       from registrations r
+       ${whereSql}`,
       params,
     ),
   ]);
 
-  const summary = summaryResult.rows[0] ?? { total: 0, checked_in: 0, waitlisted: 0 };
+  const stats = statsRes.rows[0] ?? { total: 0, checked_in: 0, waitlisted: 0 };
   res.json({
-    registrations: listResult.rows,
-    total: summary.total,
-    checkedIn: summary.checked_in,
-    waitlisted: summary.waitlisted,
-    limit,
-    offset,
+    registrations: listRes.rows,
+    total: stats.total,
+    checkedIn: stats.checked_in,
+    waitlisted: stats.waitlisted,
   });
-});
-
-router.get('/attendance', requireUser('admin'), async (req, res) => {
-  const limit = Math.min(40, Math.max(1, toInt(req.query.limit, 8)));
-  const params = [];
-  const where = [];
-  if (req.query.eventId) {
-    params.push(req.query.eventId);
-    where.push(`a.event_id = $${params.length}`);
-  }
-  params.push(limit);
-
-  const { rows } = await query(
-    `select a.id, a.event_id as "eventId", a.action, a.method, a.created_at as at,
-            r.attendee_name as "attendeeName", r.ticket_type as "ticketType",
-            e.title as "eventTitle"
-       from attendance_logs a
-       join registrations r on r.id = a.registration_id
-       join events e on e.id = a.event_id
-      ${where.length ? `where ${where.join(' and ')}` : ''}
-      order by a.created_at desc
-      limit $${params.length}`,
-    params,
-  );
-  res.json({ entries: rows });
 });
 
 router.get('/:id', requireUser(), async (req, res) => {
   const { rows } = await query(
-    `select r.*, e.title, e.starts_at, e.ends_at, e.status as event_status, e.category,
+    `select r.*, e.title, e.slug as event_slug, e.starts_at, e.ends_at, e.status as event_status, e.category,
             v.name as venue_name, v.city as venue_city, v.address as venue_address
        from registrations r
        join events e on e.id = r.event_id
@@ -128,7 +107,39 @@ router.get('/:id', requireUser(), async (req, res) => {
   if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
     throw httpError(403, 'That ticket belongs to someone else');
   }
-  res.json({ registration });
+  const feedback = await feedbackForRegistration(registration.id);
+  res.json({ registration, feedback });
+});
+
+router.post('/:id/feedback', requireUser(), async (req, res) => {
+  const { rating, tags, comment } = validateFeedbackInput(req.body ?? {});
+  const { rows } = await query('select id, event_id, user_id, status from registrations where id = $1', [req.params.id]);
+  const registration = rows[0];
+  if (!registration) throw httpError(404, 'Ticket not found');
+  if (!isOrganizerRole(req.user.role) && registration.user_id !== req.user.id) {
+    throw httpError(403, 'That ticket belongs to someone else');
+  }
+  if (registration.status === 'cancelled') {
+    throw httpError(400, 'Cancelled registrations cannot submit feedback');
+  }
+
+  const saved = await upsertFeedback({
+    eventId: registration.event_id,
+    registrationId: registration.id,
+    rating,
+    tags,
+    comment,
+  });
+  const summary = await feedbackSummaryForEvent(registration.event_id);
+
+  res.status(saved.created ? 201 : 200).json({
+    feedback: saved.feedback,
+    feedbackSummary: {
+      averageRating: summary.averageRating,
+      feedbackCount: summary.count,
+      count: summary.count,
+    },
+  });
 });
 
 router.get('/:id/qr', requireUser(), async (req, res) => {
@@ -140,25 +151,6 @@ router.get('/:id/qr', requireUser(), async (req, res) => {
   }
   const dataUrl = await ticketQrDataUrl(registration.ticket_code);
   res.json({ code: registration.ticket_code, dataUrl });
-});
-
-router.post('/:id/resend', requireUser('admin'), async (req, res) => {
-  const { rows } = await query(
-    `select r.*, e.title as event_title
-       from registrations r
-       join events e on e.id = r.event_id
-      where r.id = $1`,
-    [req.params.id],
-  );
-  const registration = rows[0];
-  if (!registration) throw httpError(404, 'Ticket not found');
-  if (registration.status === 'cancelled') throw httpError(400, 'Cancelled tickets cannot be emailed');
-
-  const { emailDelivery } = await deliverTicketEmail({
-    event: { id: registration.event_id, title: registration.event_title },
-    registration,
-  });
-  res.json({ emailDelivery });
 });
 
 router.post('/:id/cancel', requireUser(), async (req, res) => {
@@ -204,10 +196,16 @@ async function recordAttendance({ registration, action, method, userId }) {
     method,
     attendeeName: registration.attendee_name,
     ticketType: registration.ticket_type,
+    seatLabel: registration.seat_label ?? null,
     at: new Date().toISOString(),
   });
 
-  return { action, attendeeName: registration.attendee_name, ticketType: registration.ticket_type };
+  return {
+    action,
+    attendeeName: registration.attendee_name,
+    ticketType: registration.ticket_type,
+    seatLabel: registration.seat_label ?? null,
+  };
 }
 
 // A single scan decides what to do: first scan checks someone in, the next one
@@ -219,7 +217,7 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
   const mode = req.body?.mode === 'entry' ? 'entry' : 'toggle';
 
   const { rows } = await query(
-    `select r.*, e.title as event_title, e.status as event_status from registrations r
+    `select r.*, e.title as event_title from registrations r
        join events e on e.id = r.event_id where upper(r.ticket_code) = $1`,
     [code],
   );
@@ -228,7 +226,6 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
   if (eventId && registration.event_id !== eventId) {
     throw httpError(400, `That ticket is for ${registration.event_title}, not this event`);
   }
-  if (registration.event_status === 'cancelled') throw httpError(400, 'This event was cancelled');
   if (registration.status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
   if (registration.status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
 
@@ -238,6 +235,7 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
       action: 'already_in',
       attendeeName: registration.attendee_name,
       ticketType: registration.ticket_type,
+      seatLabel: registration.seat_label ?? null,
       eventTitle: registration.event_title,
     });
   }
@@ -253,13 +251,8 @@ router.post('/scan', requireUser('admin'), async (req, res) => {
 });
 
 router.post('/:id/checkin', requireUser('admin'), async (req, res) => {
-  const { rows } = await query(
-    `select r.*, e.status as event_status from registrations r
-       join events e on e.id = r.event_id where r.id = $1`,
-    [req.params.id],
-  );
+  const { rows } = await query('select * from registrations where id = $1', [req.params.id]);
   if (!rows[0]) throw httpError(404, 'Attendee not found');
-  if (rows[0].event_status === 'cancelled') throw httpError(400, 'This event was cancelled');
   if (rows[0].status === 'cancelled') throw httpError(400, 'That ticket was cancelled');
   if (rows[0].status === 'waitlisted') throw httpError(400, 'That ticket is still on the waitlist');
   const result = await recordAttendance({ registration: rows[0], action: 'check_in', method: 'manual', userId: req.user.id });

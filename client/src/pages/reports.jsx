@@ -1,398 +1,239 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Download, PieChart, RefreshCw, X } from 'lucide-react';
-import { toast } from 'sonner';
+import {
+  Armchair,
+  ArrowRight,
+  Box,
+  ChevronDown,
+  Download,
+  FilterX,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react';
 
-import { Empty } from '@/components/shared.jsx';
+import { Empty, PageHeader } from '@/components/shared.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { compact, dateShort, downloadCsv, money, statusLabel, statusTone } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { compact, dateShort, money, statusLabel, statusTone } from '@/lib/format';
+import { useAnalyticsStream, useApi } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
-const STATUS_FILTERS = [
-  { value: 'all', label: 'All Events' },
-  { value: 'upcoming', label: 'Upcoming' },
-  { value: 'completed', label: 'Completed' },
+const SORT_OPTIONS = [
+  { id: 'fillRate', label: 'Fill Rate %' },
+  { id: 'registered', label: 'Registrations' },
+  { id: 'checkinRate', label: 'Check-In %' },
+  { id: 'seated', label: '3D Seats' },
+  { id: 'budget', label: 'Budget Spend' },
 ];
 
-const LEADERBOARD_METRICS = [
-  { value: 'fillRate', label: 'Fill Rate %' },
-  { value: 'registered', label: 'Total Registered' },
-  { value: 'checkinRate', label: 'Check-In %' },
-  { value: 'waitlist', label: 'Waitlist' },
-];
-
-const TIER_COLORS = {
-  general: { bar: 'bg-cobalt', dot: 'bg-cobalt', label: 'General' },
-  vip: { bar: 'bg-rose', dot: 'bg-rose', label: 'VIP' },
-  student: { bar: 'bg-press', dot: 'bg-press', label: 'Student' },
-  speaker: { bar: 'bg-apricot', dot: 'bg-apricot', label: 'Speaker' },
-  press: { bar: 'bg-[#6b4bd6]', dot: 'bg-[#6b4bd6]', label: 'Press' },
-  staff: { bar: 'bg-ink-soft', dot: 'bg-ink-soft', label: 'Staff' },
-};
-
-const STATUS_MIX_COLORS = {
-  checked_in: { bar: 'bg-press', dot: 'bg-press', label: 'Checked-In' },
-  confirmed_pending: { bar: 'bg-cobalt', dot: 'bg-cobalt', label: 'Confirmed (Pending)' },
-  waitlisted: { bar: 'bg-apricot', dot: 'bg-apricot', label: 'Waitlisted' },
-  cancelled: { bar: 'bg-ink-faint/65', dot: 'bg-ink-faint/65', label: 'Cancelled' },
-};
-
-function leaderboardBarSpec(event, sortMetric, maxRegistered, maxWaitlisted) {
-  if (sortMetric === 'registered') {
-    return {
-      primaryWidth: (event.registered / maxRegistered) * 100,
-      overlayWidth: (event.checkedIn / maxRegistered) * 100,
-      primaryValue: event.registered.toLocaleString(),
-      subValue: `${event.checkedIn} in · ${event.capacity} cap`,
-      primaryBarTone: 'bg-cobalt/35 border-r-2 border-cobalt',
-    };
-  }
-  if (sortMetric === 'checkinRate') {
-    return {
-      primaryWidth: Math.min(100, event.checkinRate),
-      overlayWidth: 0,
-      primaryValue: formatPct(event.checkinRate),
-      subValue: `${event.checkedIn} / ${event.registered}`,
-      primaryBarTone: 'bg-press',
-    };
-  }
-  if (sortMetric === 'waitlist') {
-    return {
-      primaryWidth: event.waitlisted > 0 ? (event.waitlisted / maxWaitlisted) * 100 : 0,
-      overlayWidth: 0,
-      primaryValue: event.waitlisted.toLocaleString(),
-      subValue: event.waitlisted > 0 ? `${event.confirmed}/${event.capacity} seated` : 'No waitlist',
-      primaryBarTone: 'bg-apricot',
-    };
-  }
-  return {
-    primaryWidth: Math.min(100, event.fillRate),
-    overlayWidth: Math.min(100, event.checkinCapacityPct),
-    primaryValue: formatPct(event.fillRate),
-    subValue: `${event.confirmed} / ${event.capacity}`,
-    primaryBarTone: 'bg-cobalt/35 border-r-2 border-cobalt',
-  };
-}
-
-function formatPct(value, digits = 1) {
-  if (!Number.isFinite(value)) return '0.0%';
-  return `${value.toFixed(digits)}%`;
-}
-
-function computeEventMetrics(event) {
-  const capacity = Number(event.capacity ?? 0);
-  const registered = Number(event.registered ?? 0);
-  const waitlisted = Number(event.waitlisted ?? 0);
-  const confirmed = Number(event.confirmed ?? Math.max(0, registered - waitlisted));
-  const checkedIn = Number(event.checked_in ?? 0);
-  const cancelled = Number(event.cancelled ?? 0);
-  const budgetPlanned = Number(event.budget_planned ?? 0);
-  const budgetActual = Number(event.budget_actual ?? 0);
-
-  const fillRate = capacity > 0 ? (confirmed / capacity) * 100 : 0;
-  const checkinCapacityPct = capacity > 0 ? (checkedIn / capacity) * 100 : 0;
-  const checkinRate = registered > 0 ? (checkedIn / registered) * 100 : 0;
-
-  return {
-    ...event,
-    capacity,
-    registered,
-    confirmed,
-    checkedIn,
-    waitlisted,
-    cancelled,
-    budgetPlanned,
-    budgetActual,
-    fillRate,
-    checkinCapacityPct,
-    checkinRate,
-  };
+function csvCell(value) {
+  const text = String(value ?? '');
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function ReportsSkeleton() {
   return (
-    <div className="space-y-5" aria-busy="true" aria-live="polite">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
-        <div className="space-y-2">
-          <div className="h-7 w-32 animate-pulse rounded bg-muted" />
-          <div className="h-4 w-72 animate-pulse rounded bg-muted" />
-        </div>
-        <div className="flex gap-2">
-          <div className="h-8 w-52 animate-pulse rounded-md bg-muted" />
-          <div className="h-8 w-28 animate-pulse rounded-md bg-muted" />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 divide-y rounded-lg border bg-card md:grid-cols-4 md:divide-x md:divide-y-0">
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div key={index} className="space-y-2 p-4">
-            <div className="h-3 w-24 animate-pulse rounded bg-muted" />
-            <div className="h-7 w-20 animate-pulse rounded bg-muted" />
-            <div className="h-3 w-32 animate-pulse rounded bg-muted" />
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <div className="overflow-hidden rounded-lg border bg-card">
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <div className="h-4 w-44 animate-pulse rounded bg-muted" />
-            <div className="h-7 w-64 animate-pulse rounded bg-muted" />
-          </div>
-          <div className="divide-y">
-            {Array.from({ length: 5 }).map((_, index) => (
-              <div key={index} className="grid grid-cols-[2.25rem_1fr_7rem] items-center gap-4 px-4 py-3.5">
-                <div className="h-5 w-7 animate-pulse rounded bg-muted" />
-                <div className="space-y-2">
-                  <div className="h-4 w-48 animate-pulse rounded bg-muted" />
-                  <div className="h-2.5 w-full animate-pulse rounded bg-muted" />
-                </div>
-                <div className="ml-auto h-5 w-16 animate-pulse rounded bg-muted" />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-lg border bg-card">
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <div className="h-4 w-28 animate-pulse rounded bg-muted" />
-            <div className="h-7 w-36 animate-pulse rounded bg-muted" />
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="h-3 w-full animate-pulse rounded bg-muted" />
-            <div className="space-y-3">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <div key={index} className="flex items-center gap-3">
-                  <div className="size-2.5 animate-pulse rounded-full bg-muted" />
-                  <div className="h-3.5 w-20 animate-pulse rounded bg-muted" />
-                  <div className="h-2 flex-1 animate-pulse rounded bg-muted" />
-                  <div className="h-3.5 w-16 animate-pulse rounded bg-muted" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-      <span className="sr-only">Loading reports</span>
+    <div className="grid gap-6" aria-busy="true" aria-live="polite">
+      <div className="h-16 animate-pulse rounded-xl border border-border bg-card/60" />
+      <div className="h-44 animate-pulse rounded-2xl border border-border bg-card/60" />
+      <div className="h-72 animate-pulse rounded-2xl border border-border bg-card/60" />
+      <div className="h-52 animate-pulse rounded-2xl border border-border bg-card/60" />
+      <span className="sr-only">Loading interactive reports</span>
     </div>
   );
 }
 
 export default function ReportsPage() {
   const analytics = useApi('/api/analytics');
-  const eventsApi = useApi('/api/events');
 
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [sortMetric, setSortMetric] = useState('fillRate');
-  const [mixMode, setMixMode] = useState('auto');
-  const [focusedEventId, setFocusedEventId] = useState('all');
-  const [hoveredSegment, setHoveredSegment] = useState(null);
+  const [mixMode, setMixMode] = useState('status'); // 'status' | 'seating'
+  const [hoveredSlice, setHoveredSlice] = useState(null);
+  const [lockedSlice, setLockedSlice] = useState(null);
+  const [sortBy, setSortBy] = useState('fillRate');
+  const [expandedId, setExpandedId] = useState(null);
+  const [hoveredRowId, setHoveredRowId] = useState(null);
 
-  const rawEvents = useMemo(() => eventsApi.data?.events ?? [], [eventsApi.data]);
-  const allEvents = useMemo(() => rawEvents.map(computeEventMetrics), [rawEvents]);
+  const reloadAnalytics = analytics.reload;
+  useAnalyticsStream({
+    onSnapshot: () => reloadAnalytics(),
+    onSeatBooked: () => reloadAnalytics(),
+  });
 
-  const filteredEvents = useMemo(() => {
-    if (statusFilter === 'completed') {
-      return allEvents.filter((event) => event.status === 'completed');
-    }
-    if (statusFilter === 'upcoming') {
-      return allEvents.filter((event) => ['draft', 'published', 'live'].includes(event.status));
-    }
-    return allEvents;
-  }, [allEvents, statusFilter]);
+  const data = analytics.data;
+  const totals = data?.totals ?? null;
+  const categories = useMemo(() => data?.categories ?? [], [data?.categories]);
+  const ticketTypes = useMemo(() => data?.ticketTypes ?? [], [data?.ticketTypes]);
 
-  const rankedEvents = useMemo(() => {
-    const scoreOf = (event) => {
-      if (sortMetric === 'registered') return event.registered;
-      if (sortMetric === 'checkinRate') return event.checkinRate;
-      if (sortMetric === 'waitlist') return event.waitlisted;
-      return event.fillRate;
-    };
-
-    return [...filteredEvents].sort((a, b) => {
-      const diff = scoreOf(b) - scoreOf(a);
-      if (Math.abs(diff) > 0.001) return diff;
-      if (b.registered !== a.registered) return b.registered - a.registered;
-      return a.title.localeCompare(b.title);
+  const enrichedEvents = useMemo(() => {
+    const raw = data?.eventsReport ?? [];
+    return raw.map((ev) => {
+      const fillRate = ev.capacity > 0 ? Math.min(100, Math.round((ev.registered / ev.capacity) * 100)) : 0;
+      const checkinRate = ev.registered > 0 ? Math.min(100, Math.round((ev.checkedIn / ev.registered) * 100)) : 0;
+      const seatedRate = ev.totalSeats > 0 ? Math.min(100, Math.round((ev.seatedCount / ev.totalSeats) * 100)) : 0;
+      const budgetUtil = ev.budgetPlanned > 0 ? Math.round((ev.budgetSpent / ev.budgetPlanned) * 100) : 0;
+      const costPerGuest = ev.registered > 0 ? Math.round(ev.budgetSpent / ev.registered) : 0;
+      const generalRsvp = Math.max(0, ev.registered - ev.seatedCount);
+      return {
+        ...ev,
+        fillRate,
+        checkinRate,
+        seatedRate,
+        budgetUtil,
+        overBudget: ev.budgetSpent > ev.budgetPlanned && ev.budgetPlanned > 0,
+        costPerGuest,
+        generalRsvp,
+      };
     });
-  }, [filteredEvents, sortMetric]);
+  }, [data?.eventsReport]);
 
-  const kpis = useMemo(() => {
-    let capacity = 0;
-    let registered = 0;
-    let confirmed = 0;
-    let checkedIn = 0;
-    let waitlisted = 0;
-    let cancelled = 0;
-    let waitlistEvents = 0;
-    let planned = 0;
-    let actual = 0;
-
-    for (const event of filteredEvents) {
-      if (event.status !== 'cancelled') capacity += event.capacity;
-      registered += event.registered;
-      confirmed += event.confirmed;
-      checkedIn += event.checkedIn;
-      waitlisted += event.waitlisted;
-      cancelled += event.cancelled;
-      if (event.waitlisted > 0) waitlistEvents += 1;
-      planned += event.budgetPlanned;
-      actual += event.budgetActual;
+  // Build proportional conversion ribbon segments
+  const mixSegments = useMemo(() => {
+    if (!totals) return [];
+    if (mixMode === 'seating') {
+      const seated = totals.seated_count ?? 0;
+      const general = totals.general_rsvp_count ?? Math.max(0, (totals.registrations ?? 0) - seated);
+      const total = Math.max(1, seated + general);
+      return [
+        {
+          id: 'seated',
+          label: '3D Seat Picked',
+          count: seated,
+          pct: Math.round((seated / total) * 100),
+          color: '#2b3fe0',
+          swatch: 'bg-cobalt',
+          hatched: false,
+          matchEvent: (ev) => ev.seatedCount > 0,
+          sliceValue: (ev) => ev.seatedCount,
+        },
+        {
+          id: 'general',
+          label: 'General RSVP',
+          count: general,
+          pct: Math.round((general / total) * 100),
+          color: '#0d6b52',
+          swatch: 'bg-press',
+          hatched: true,
+          matchEvent: (ev) => ev.generalRsvp > 0,
+          sliceValue: (ev) => ev.generalRsvp,
+        },
+      ];
     }
 
-    const fillRate = capacity > 0 ? (confirmed / capacity) * 100 : 0;
-    const checkinRate = registered > 0 ? (checkedIn / registered) * 100 : 0;
-    const budgetRatio = planned > 0 ? (actual / planned) * 100 : 0;
-    const variance = planned - actual;
+    const checkedIn = totals.checked_in ?? 0;
+    const confirmedPending = totals.confirmed_pending ?? Math.max(0, (totals.registrations ?? 0) - checkedIn - (totals.waitlisted ?? 0));
+    const waitlisted = totals.waitlisted ?? 0;
+    const cancelled = totals.cancelled ?? 0;
+    const total = Math.max(1, checkedIn + confirmedPending + waitlisted + cancelled);
 
-    return {
-      capacity,
-      registered,
-      confirmed,
-      checkedIn,
-      waitlisted,
-      cancelled,
-      waitlistEvents,
-      planned,
-      actual,
-      fillRate,
-      checkinRate,
-      budgetRatio,
-      variance,
-    };
-  }, [filteredEvents]);
+    return [
+      {
+        id: 'checked_in',
+        label: 'Checked-In',
+        count: checkedIn,
+        pct: Math.round((checkedIn / total) * 100),
+        color: '#0d6b52',
+        swatch: 'bg-press',
+        hatched: false,
+        matchEvent: (ev) => ev.checkedIn > 0,
+        sliceValue: (ev) => ev.checkedIn,
+      },
+      {
+        id: 'confirmed_pending',
+        label: 'Confirmed · Pending Door',
+        count: confirmedPending,
+        pct: Math.round((confirmedPending / total) * 100),
+        color: '#2b3fe0',
+        swatch: 'bg-cobalt',
+        hatched: false,
+        matchEvent: (ev) => ev.confirmedPending > 0,
+        sliceValue: (ev) => ev.confirmedPending,
+      },
+      {
+        id: 'waitlisted',
+        label: 'Waitlisted',
+        count: waitlisted,
+        pct: Math.round((waitlisted / total) * 100),
+        color: '#d9781f',
+        swatch: 'bg-apricot',
+        hatched: true,
+        matchEvent: (ev) => ev.waitlisted > 0,
+        sliceValue: (ev) => ev.waitlisted,
+      },
+      {
+        id: 'cancelled',
+        label: 'Cancelled',
+        count: cancelled,
+        pct: Math.round((cancelled / total) * 100),
+        color: '#f5406e',
+        swatch: 'bg-rose',
+        hatched: true,
+        matchEvent: (ev) => ev.cancelled > 0,
+        sliceValue: (ev) => ev.cancelled,
+      },
+    ];
+  }, [totals, mixMode]);
 
-  const maxRegistered = useMemo(
-    () => Math.max(1, ...rankedEvents.map((event) => event.registered)),
-    [rankedEvents],
+  const activeSliceId = hoveredSlice ?? lockedSlice;
+  const activeSliceMeta = useMemo(
+    () => mixSegments.find((s) => s.id === activeSliceId) ?? null,
+    [mixSegments, activeSliceId],
+  );
+  const lockedSliceMeta = useMemo(
+    () => mixSegments.find((s) => s.id === lockedSlice) ?? null,
+    [mixSegments, lockedSlice],
   );
 
-  const maxWaitlisted = useMemo(
-    () => Math.max(1, ...rankedEvents.map((event) => event.waitlisted)),
-    [rankedEvents],
+  // Compute proportional ribbon layout coordinates (SVG 800x54)
+  const ribbonRects = useMemo(() => {
+    const W = 800;
+    const gap = 6;
+    const nonZero = mixSegments.filter((s) => s.count > 0);
+    if (nonZero.length === 0) return [];
+    const totalCount = nonZero.reduce((sum, s) => sum + s.count, 0);
+    const usableW = W - gap * Math.max(0, nonZero.length - 1);
+    let cursorX = 0;
+    return nonZero.map((seg, idx) => {
+      const rawW = (seg.count / totalCount) * usableW;
+      const width = idx === nonZero.length - 1 ? Math.max(24, W - cursorX) : Math.max(24, rawW);
+      const rect = { ...seg, x: cursorX, width };
+      cursorX += width + gap;
+      return rect;
+    });
+  }, [mixSegments]);
+
+  // Sorted & cross-filtered Frontier Leaderboard rows
+  const leaderboard = useMemo(() => {
+    const filtered = lockedSliceMeta
+      ? enrichedEvents.filter((ev) => lockedSliceMeta.matchEvent(ev))
+      : enrichedEvents;
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'fillRate') return b.fillRate - a.fillRate || b.registered - a.registered;
+      if (sortBy === 'registered') return b.registered - a.registered || b.fillRate - a.fillRate;
+      if (sortBy === 'checkinRate') return b.checkinRate - a.checkinRate || b.checkedIn - a.checkedIn;
+      if (sortBy === 'seated') return b.seatedCount - a.seatedCount || b.totalSeats - a.totalSeats;
+      return b.budgetSpent - a.budgetSpent || b.budgetPlanned - a.budgetPlanned;
+    });
+  }, [enrichedEvents, lockedSliceMeta, sortBy]);
+
+  const maxSpend = useMemo(
+    () => Math.max(10000, ...enrichedEvents.map((e) => Math.max(e.budgetPlanned, e.budgetSpent))),
+    [enrichedEvents],
   );
 
-  // Resolve the active scope for Ticket Mix (either all filtered events or one focused event).
-  const activeFocusedEvent = useMemo(
-    () => (focusedEventId === 'all' ? null : filteredEvents.find((event) => event.id === focusedEventId) ?? null),
-    [filteredEvents, focusedEventId],
+  const totalDemand = useMemo(
+    () => mixSegments.reduce((sum, s) => sum + s.count, 0),
+    [mixSegments],
   );
 
-  const ticketTierSegments = useMemo(() => {
-    const byEvent = analytics.data?.ticketTypesByEvent ?? [];
-    const allowedIds = new Set(
-      activeFocusedEvent ? [activeFocusedEvent.id] : filteredEvents.map((event) => event.id),
-    );
-    const counts = new Map();
-
-    if (byEvent.length > 0) {
-      for (const row of byEvent) {
-        if (!allowedIds.has(row.event_id)) continue;
-        counts.set(row.ticket_type, (counts.get(row.ticket_type) ?? 0) + Number(row.count ?? 0));
-      }
-    } else if (!activeFocusedEvent && statusFilter === 'all') {
-      for (const row of analytics.data?.ticketTypes ?? []) {
-        counts.set(row.ticket_type, Number(row.count ?? 0));
-      }
-    }
-
-    const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
-    return [...counts.entries()]
-      .filter(([, count]) => count > 0)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([key, count]) => {
-        const meta = TIER_COLORS[key] ?? {
-          bar: 'bg-cobalt',
-          dot: 'bg-cobalt',
-          label: key.charAt(0).toUpperCase() + key.slice(1),
-        };
-        return {
-          key,
-          label: meta.label,
-          barClass: meta.bar,
-          dotClass: meta.dot,
-          count,
-          share: total > 0 ? (count / total) * 100 : 0,
-        };
-      });
-  }, [analytics.data, activeFocusedEvent, filteredEvents, statusFilter]);
-
-  const statusMixSegments = useMemo(() => {
-    const scopeEvents = activeFocusedEvent ? [activeFocusedEvent] : filteredEvents;
-    let checkedIn = 0;
-    let confirmedPending = 0;
-    let waitlisted = 0;
-    let cancelled = 0;
-
-    for (const event of scopeEvents) {
-      checkedIn += event.checkedIn;
-      confirmedPending += Math.max(0, event.confirmed - event.checkedIn);
-      waitlisted += event.waitlisted;
-      cancelled += event.cancelled;
-    }
-
-    const raw = [
-      { key: 'checked_in', count: checkedIn },
-      { key: 'confirmed_pending', count: confirmedPending },
-      { key: 'waitlisted', count: waitlisted },
-      { key: 'cancelled', count: cancelled },
-    ].filter((item) => item.count > 0);
-
-    const total = raw.reduce((sum, item) => sum + item.count, 0);
-    return raw
-      .sort((a, b) => b.count - a.count)
-      .map((item) => {
-        const meta = STATUS_MIX_COLORS[item.key];
-        return {
-          key: item.key,
-          label: meta.label,
-          barClass: meta.bar,
-          dotClass: meta.dot,
-          count: item.count,
-          share: total > 0 ? (item.count / total) * 100 : 0,
-        };
-      });
-  }, [activeFocusedEvent, filteredEvents]);
-
-  const effectiveMixMode = mixMode === 'auto'
-    ? (ticketTierSegments.length > 0 ? 'tiers' : 'status')
-    : mixMode;
-
-  const activeMixSegments = effectiveMixMode === 'tiers' ? ticketTierSegments : statusMixSegments;
-  const activeMixTotal = activeMixSegments.reduce((sum, item) => sum + item.count, 0);
-  const spotlightSegment = activeMixSegments.find((segment) => segment.key === hoveredSegment) ?? null;
-
-  // Category rollup aligned to the active status filter.
-  const categoryBreakdown = useMemo(() => {
-    const map = new Map();
-    for (const event of filteredEvents) {
-      const current = map.get(event.category) ?? { category: event.category, events: 0, registrations: 0, checkedIn: 0 };
-      current.events += 1;
-      current.registrations += event.registered;
-      current.checkedIn += event.checkedIn;
-      map.set(event.category, current);
-    }
-    const items = [...map.values()].sort((a, b) => b.registrations - a.registrations || a.category.localeCompare(b.category));
-    const max = Math.max(1, ...items.map((item) => item.registrations));
-    return items.map((item) => ({ ...item, share: (item.registrations / max) * 100 }));
-  }, [filteredEvents]);
-
-  function retryAll() {
-    analytics.reload();
-    eventsApi.reload();
+  function switchMixMode(nextMode) {
+    setMixMode(nextMode);
+    setHoveredSlice(null);
+    setLockedSlice(null);
   }
 
   function exportCsv() {
-    if (rankedEvents.length === 0) {
-      toast.error('No events in the current view to export');
-      return;
-    }
     const header = [
-      'Rank',
       'Event',
       'Status',
       'Category',
@@ -400,18 +241,18 @@ export default function ReportsPage() {
       'Venue',
       'Capacity',
       'Registered',
-      'Confirmed',
       'Checked In',
       'Waitlisted',
       'Cancelled',
-      'Fill Rate %',
-      'Check-In %',
-      'Budget Planned (PHP)',
-      'Budget Actual (PHP)',
-      'Variance (PHP)',
+      'Turnout %',
+      '3D Total Seats',
+      '3D Seats Picked',
+      'Budget Planned',
+      'Budget Actual',
+      'Cost Per Guest',
+      'Variance',
     ];
-    const lines = rankedEvents.map((event, index) => [
-      String(index + 1).padStart(2, '0'),
+    const lines = enrichedEvents.map((event) => [
       event.title,
       event.status,
       event.category,
@@ -419,794 +260,688 @@ export default function ReportsPage() {
       event.venue_name ?? '',
       event.capacity,
       event.registered,
-      event.confirmed,
       event.checkedIn,
       event.waitlisted,
       event.cancelled,
-      event.fillRate.toFixed(1),
-      event.checkinRate.toFixed(1),
+      event.checkinRate,
+      event.totalSeats,
+      event.seatedCount,
       (event.budgetPlanned / 100).toFixed(2),
-      (event.budgetActual / 100).toFixed(2),
-      ((event.budgetPlanned - event.budgetActual) / 100).toFixed(2),
+      (event.budgetSpent / 100).toFixed(2),
+      (event.costPerGuest / 100).toFixed(2),
+      ((event.budgetPlanned - event.budgetSpent) / 100).toFixed(2),
     ]);
 
-    downloadCsv(`eventure-report-${statusFilter}-${new Date().toISOString().slice(0, 10)}.csv`, header, lines);
-    toast.success(`Exported ${rankedEvents.length} event${rankedEvents.length === 1 ? '' : 's'} to CSV`);
+    const csv = [header, ...lines].map((row) => row.map(csvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `eventure-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
-  const loading = (analytics.loading && !analytics.data) || (eventsApi.loading && !eventsApi.data);
-  const error = analytics.error || eventsApi.error;
+  function primaryMetricLabel(ev) {
+    if (sortBy === 'fillRate') return { main: `${ev.fillRate}%`, sub: `${ev.registered}/${ev.capacity}` };
+    if (sortBy === 'registered') return { main: compact(ev.registered), sub: `${ev.fillRate}% filled` };
+    if (sortBy === 'checkinRate') return { main: `${ev.checkinRate}%`, sub: `${ev.checkedIn} checked in` };
+    if (sortBy === 'seated') {
+      return ev.totalSeats > 0
+        ? { main: `${ev.seatedCount}/${ev.totalSeats}`, sub: `${ev.seatedRate}% 3D seated` }
+        : { main: '—', sub: 'No 3D map' };
+    }
+    return { main: money(ev.budgetSpent), sub: `${ev.budgetUtil}% of plan` };
+  }
 
-  if (loading) return <ReportsSkeleton />;
+  if (analytics.loading && !analytics.data) return <ReportsSkeleton />;
 
-  if (error) {
+  if (analytics.error) {
     return (
-      <div className="reveal space-y-4">
-        <header className="border-b pb-5">
-          <h1 className="text-[clamp(1.6rem,3.2vw,2.15rem)] leading-[1.05]">Reports</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Ranked registration performance, ticket mix, and budget health across your portfolio.
-          </p>
-        </header>
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive"
-        >
-          <p className="min-w-0 flex-1">{error.message ?? 'Could not load report data.'}</p>
-          <Button size="sm" variant="outline" onClick={retryAll}>
-            <RefreshCw /> Retry
-          </Button>
-        </div>
+      <div className="stage-card flex flex-wrap items-center justify-between gap-4 rounded-2xl border-destructive/35 bg-destructive/10 p-5 text-sm text-destructive">
+        <span>{analytics.error.message ?? 'Could not load reports.'}</span>
+        <Button type="button" size="sm" variant="outline" onClick={analytics.reload}>
+          <RefreshCw className="size-3.5" /> Retry
+        </Button>
       </div>
     );
   }
 
-  const totals = analytics.data?.totals ?? {};
-  const generatedAt = analytics.data?.generatedAt
-    ? new Date(analytics.data.generatedAt).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      })
-    : null;
-
-  const scaleLabel = sortMetric === 'fillRate'
-    ? '0% — 100% CAP'
-    : sortMetric === 'checkinRate'
-      ? '0% — 100% SHOW-UP'
-      : sortMetric === 'waitlist'
-        ? `MAX ${maxWaitlisted} WAITING`
-        : `MAX ${maxRegistered} REG`;
-
   return (
-    <div className="reveal space-y-6">
-      {/* 1. Minimal Executive Header */}
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-[clamp(1.6rem,3.2vw,2.15rem)] leading-[1.05]">Reports</h1>
-            <p className="mt-1.5 max-w-[60ch] text-sm text-muted-foreground">
-              Ranked registration performance, ticket mix, and budget health—structured for instant comparison.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="inline-flex items-center rounded-md border bg-paper-sunk/70 p-0.5"
-              role="group"
-              aria-label="Filter report by event status"
-            >
-              {STATUS_FILTERS.map((filter) => {
-                const active = statusFilter === filter.value;
-                return (
-                  <button
-                    key={filter.value}
-                    type="button"
-                    onClick={() => {
-                      setStatusFilter(filter.value);
-                      setFocusedEventId('all');
-                      setHoveredSegment(null);
-                    }}
-                    aria-pressed={active}
-                    className={cn(
-                      'hover-pill cursor-pointer rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors',
-                      active
-                        ? 'border border-border/80 bg-card text-foreground shadow-2xs'
-                        : 'border border-transparent text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {filter.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <Button size="sm" variant="outline" onClick={exportCsv} disabled={rankedEvents.length === 0}>
-              <Download /> Export CSV
-            </Button>
-          </div>
-        </div>
-
-        <div className="hairline" />
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="font-mono num">
-            {filteredEvents.length} event{filteredEvents.length === 1 ? '' : 's'} in view
-            {statusFilter !== 'all' ? ` (${allEvents.length} total)` : ''}
-          </span>
-          {generatedAt && <span className="font-mono">Snapshot {generatedAt}</span>}
-        </div>
-      </header>
-
-      {/* Hairline KPI Rail */}
-      <section
-        aria-label="Key portfolio metrics"
-        className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-lg border bg-card md:grid-cols-4 md:divide-x md:divide-y-0"
+    <div className="reveal grid gap-6">
+      <PageHeader
+        title="Reports & Telemetry"
+        description="Cross-filtered attendance conversion, live 3D seating adoption, and spend efficiency across every event."
+        meta={
+          <>
+            <span className="num">{enrichedEvents.length} events tracked</span>
+            <span aria-hidden>·</span>
+            <span className="num">{compact(totals?.registrations ?? 0)} active registrations</span>
+            <span aria-hidden>·</span>
+            <span className="num">{compact(totals?.seated_count ?? 0)} 3D seats claimed</span>
+          </>
+        }
       >
-        <div className="px-4 py-3.5">
-          <div className="font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-            Total Registrations
-          </div>
-          <div className="num mt-1.5 font-mono text-2xl leading-none font-semibold">
-            {compact(kpis.registered)}
-          </div>
-          <div className="num mt-1.5 font-mono text-[11px] text-muted-foreground">
-            {formatPct(kpis.fillRate)} fill · {compact(kpis.capacity)} cap
-          </div>
-        </div>
+        <Button size="sm" variant="outline" onClick={exportCsv} disabled={enrichedEvents.length === 0}>
+          <Download className="size-3.5" /> Export CSV
+        </Button>
+      </PageHeader>
 
-        <div className="px-4 py-3.5">
-          <div className="font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-            Check-In Conversion
-          </div>
-          <div className="num mt-1.5 font-mono text-2xl leading-none font-semibold text-press">
-            {formatPct(kpis.checkinRate)}
-          </div>
-          <div className="num mt-1.5 font-mono text-[11px] text-muted-foreground">
-            {kpis.checkedIn.toLocaleString()} of {kpis.registered.toLocaleString()} checked in
-          </div>
-        </div>
-
-        <div className="px-4 py-3.5">
-          <div className="font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-            Active Waitlist
-          </div>
-          <div
-            className={cn(
-              'num mt-1.5 font-mono text-2xl leading-none font-semibold',
-              kpis.waitlisted > 0 ? 'text-apricot' : 'text-foreground',
-            )}
-          >
-            {kpis.waitlisted.toLocaleString()}
-          </div>
-          <div className="num mt-1.5 font-mono text-[11px] text-muted-foreground">
-            {kpis.waitlistEvents > 0
-              ? `across ${kpis.waitlistEvents} event${kpis.waitlistEvents === 1 ? '' : 's'}`
-              : 'No waitlist pressure'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3.5">
-          <div className="font-mono text-[10px] tracking-[0.1em] text-muted-foreground uppercase">
-            Budget Health
-          </div>
-          <div className="num mt-1.5 font-mono text-2xl leading-none font-semibold">
-            {money(kpis.actual)}
-          </div>
-          <div
-            className={cn(
-              'num mt-1.5 font-mono text-[11px]',
-              kpis.variance < 0 ? 'text-rose' : 'text-press',
-            )}
-          >
-            {kpis.planned > 0
-              ? `${formatPct(kpis.budgetRatio, 0)} of ${money(kpis.planned)} plan`
-              : 'No budget lines yet'}
-          </div>
-        </div>
-      </section>
-
-      {filteredEvents.length === 0 ? (
+      {enrichedEvents.length === 0 ? (
         <Empty
-          title={allEvents.length === 0 ? 'No events to report on yet' : `No ${statusFilter} events`}
-          body={
-            allEvents.length === 0
-              ? 'Create an event and open registrations to populate the Frontier Leaderboard and Ticket Mix.'
-              : 'Switch back to All Events to compare your full portfolio.'
-          }
-          action={
-            allEvents.length === 0 ? (
-              <Button asChild size="sm">
-                <Link to="/app/events">Go to Events</Link>
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => setStatusFilter('all')}>
-                Show All Events
-              </Button>
-            )
-          }
+          title="No report data yet"
+          body="Publish an event and collect RSVPs to unlock live conversion ribbons, ranked performance leaderboards, and spend efficiency insights."
         />
       ) : (
         <>
-          {/* 2 & 3. Primary Frontier Leaderboard + Ticket Mix Grid */}
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-            {/* Registration Leaderboard */}
-            <section className="overflow-hidden rounded-lg border bg-card">
-              <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h2 className="text-sm font-semibold">Registration Leaderboard</h2>
-                  <div className="hidden items-center gap-3 text-[11px] text-muted-foreground sm:flex">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="inline-block h-2 w-3 rounded-[2px] bg-cobalt/40 ring-1 ring-cobalt/60 ring-inset" />
-                      Registered
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="inline-block h-2 w-3 rounded-[2px] bg-press" />
-                      Checked-In
-                    </span>
-                  </div>
+          {/* VISUALIZATION 1 — INTERACTIVE ATTENDANCE & TICKET MIX FLOW VISUALIZER */}
+          <section className="stage-card overflow-hidden rounded-2xl">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-paper-sunk/40 px-5 py-3.5">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-base font-semibold text-foreground">
+                    Attendance &amp; Mix Conversion Ribbon
+                  </h2>
+                  <Badge variant="outline" className="num text-[10px]">
+                    {compact(totalDemand)} total
+                  </Badge>
                 </div>
-
-                <div
-                  className="inline-flex flex-wrap items-center rounded-md border bg-paper-sunk/70 p-0.5"
-                  role="group"
-                  aria-label="Sort leaderboard by metric"
-                >
-                  {LEADERBOARD_METRICS.map((metric) => {
-                    const active = sortMetric === metric.value;
-                    return (
-                      <button
-                        key={metric.value}
-                        type="button"
-                        onClick={() => setSortMetric(metric.value)}
-                        aria-pressed={active}
-                        className={cn(
-                          'hover-pill cursor-pointer rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors',
-                          active
-                            ? 'border border-border/80 bg-card text-foreground shadow-2xs'
-                            : 'border border-transparent text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {metric.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </header>
-
-              {/* Micro-column header rail */}
-              <div className="hidden grid-cols-[2.25rem_minmax(0,1.55fr)_minmax(0,0.85fr)_7.25rem] items-center gap-3 border-b bg-paper-sunk/35 px-4 py-1.5 font-mono text-[10px] tracking-[0.09em] text-muted-foreground uppercase md:grid xl:pr-11">
-                <span>Rank</span>
-                <span>Event</span>
-                <span className="flex items-center justify-between gap-1">
-                  <span>Benchmark</span>
-                  <span className="truncate text-[9px] opacity-80">{scaleLabel}</span>
-                </span>
-                <span className="text-right">Score</span>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Hover or click any segment to cross-filter the ranked Event Leaderboard below.
+                </p>
               </div>
 
-              <ol className="divide-y divide-border/80">
-                {rankedEvents.map((event, index) => {
-                  const rank = String(index + 1).padStart(2, '0');
-                  const isLeader = index === 0;
-                  const isFocused = activeFocusedEvent?.id === event.id;
+              <div className="flex flex-wrap items-center gap-2">
+                {lockedSliceMeta && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1.5 border-cobalt/35 bg-cobalt/8 px-2.5 text-xs text-cobalt"
+                    onClick={() => setLockedSlice(null)}
+                  >
+                    <FilterX className="size-3.5" /> Reset Filter ({lockedSliceMeta.label})
+                  </Button>
+                )}
 
-                  const { primaryWidth, overlayWidth, primaryValue, subValue, primaryBarTone } = leaderboardBarSpec(
-                    event,
-                    sortMetric,
-                    maxRegistered,
-                    maxWaitlisted,
+                <div className="inline-flex rounded-full border border-border bg-card p-0.5" role="tablist" aria-label="Mix breakdown mode">
+                  {[
+                    { id: 'status', label: 'Status Flow' },
+                    { id: 'seating', label: '3D Seated vs. General' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={mixMode === opt.id}
+                      onClick={() => switchMixMode(opt.id)}
+                      className={cn(
+                        'rounded-full px-3 py-1 text-xs transition-colors',
+                        mixMode === opt.id
+                          ? 'bg-ink font-medium text-paper'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </header>
+
+            <div className="p-5" onMouseLeave={() => setHoveredSlice(null)}>
+              {/* Interactive Proportional SVG Ribbon */}
+              <svg
+                viewBox="0 0 800 58"
+                className="h-14 w-full select-none"
+                role="img"
+                aria-label="Interactive attendance conversion ribbon"
+              >
+                <defs>
+                  <pattern
+                    id="report-hatch"
+                    width="6"
+                    height="6"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                  >
+                    <line x1="0" y1="0" x2="0" y2="6" stroke="#fbfaf6" strokeOpacity="0.28" strokeWidth="1.4" />
+                  </pattern>
+                </defs>
+
+                {ribbonRects.length === 0 ? (
+                  <rect x="0" y="6" width="800" height="44" rx="10" fill="#e6e1d3" />
+                ) : (
+                  ribbonRects.map((seg) => {
+                    const isFocused = !activeSliceId || activeSliceId === seg.id;
+                    const isLocked = lockedSlice === seg.id;
+                    return (
+                      <g
+                        key={seg.id}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setHoveredSlice(seg.id)}
+                        onClick={() => setLockedSlice((prev) => (prev === seg.id ? null : seg.id))}
+                        style={{
+                          opacity: isFocused ? 1 : 0.28,
+                          transition: 'opacity 180ms ease-out',
+                        }}
+                      >
+                        <rect
+                          x={seg.x}
+                          y={isLocked ? 3 : 6}
+                          width={seg.width}
+                          height={isLocked ? 50 : 44}
+                          rx="8"
+                          fill={seg.color}
+                          stroke="#17161b"
+                          strokeOpacity={isLocked ? 0.9 : 0.25}
+                          strokeWidth={isLocked ? 1.8 : 1}
+                        />
+                        {seg.hatched && (
+                          <rect
+                            x={seg.x}
+                            y={isLocked ? 3 : 6}
+                            width={seg.width}
+                            height={isLocked ? 50 : 44}
+                            rx="8"
+                            fill="url(#report-hatch)"
+                            pointerEvents="none"
+                          />
+                        )}
+                        {seg.width >= 74 && (
+                          <text
+                            x={seg.x + seg.width / 2}
+                            y="32"
+                            textAnchor="middle"
+                            fontSize="12"
+                            fontWeight="600"
+                            fill="#fbfaf6"
+                            fontFamily="var(--font-mono)"
+                            pointerEvents="none"
+                          >
+                            {seg.pct}% ({compact(seg.count)})
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })
+                )}
+              </svg>
+
+              {/* Clickable Segment Legend Tiles */}
+              <div
+                className={cn(
+                  'mt-4 grid gap-2.5',
+                  mixMode === 'seating' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2 lg:grid-cols-4',
+                )}
+              >
+                {mixSegments.map((seg) => {
+                  const isLocked = lockedSlice === seg.id;
+                  const isHovered = hoveredSlice === seg.id;
+                  const dimmed = Boolean(activeSliceId && activeSliceId !== seg.id);
+                  return (
+                    <button
+                      key={seg.id}
+                      type="button"
+                      onMouseEnter={() => setHoveredSlice(seg.id)}
+                      onClick={() => setLockedSlice((prev) => (prev === seg.id ? null : seg.id))}
+                      aria-pressed={isLocked}
+                      className={cn(
+                        'rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150',
+                        isLocked
+                          ? 'border-ink bg-ink text-paper shadow-xs'
+                          : isHovered
+                            ? 'border-cobalt/45 bg-cobalt/[0.06] text-foreground'
+                            : 'border-border bg-paper-sunk/35 text-foreground hover:border-rule-strong',
+                        dimmed && !isLocked && 'opacity-55',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className={cn('size-2 shrink-0 rounded-full', seg.swatch)} aria-hidden />
+                          <span className={cn('truncate', isLocked ? 'text-paper/80' : 'text-muted-foreground')}>
+                            {seg.label}
+                          </span>
+                        </span>
+                        <span className={cn('num font-semibold', isLocked ? 'text-paper' : 'text-foreground')}>
+                          {seg.pct}%
+                        </span>
+                      </div>
+                      <div className="num mt-1 font-display text-lg leading-none font-semibold">
+                        {compact(seg.count)}
+                      </div>
+                    </button>
                   );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* VISUALIZATION 2 — INTERACTIVE FRONTIER-STYLE EVENT PERFORMANCE LEADERBOARD */}
+          <section className="stage-card overflow-hidden rounded-2xl">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-paper-sunk/40 px-5 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <SlidersHorizontal className="size-4 text-cobalt" />
+                <h2 className="font-display text-base font-semibold text-foreground">
+                  Event Performance Leaderboard
+                </h2>
+                {activeSliceMeta && (
+                  <Badge variant="primary" className="text-[11px]">
+                    {lockedSlice ? 'Filtered' : 'Highlighting'}: {activeSliceMeta.label}
+                  </Badge>
+                )}
+              </div>
+
+              {/* Segmented Sort Switcher */}
+              <div
+                className="inline-flex flex-wrap items-center rounded-lg border border-border bg-card p-0.5"
+                role="tablist"
+                aria-label="Sort leaderboard by"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={sortBy === opt.id}
+                    onClick={() => setSortBy(opt.id)}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 text-xs transition-colors',
+                      sortBy === opt.id
+                        ? 'bg-cobalt font-medium text-white shadow-2xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </header>
+
+            {leaderboard.length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-muted-foreground">
+                No events match the active filter.{' '}
+                <button
+                  type="button"
+                  onClick={() => setLockedSlice(null)}
+                  className="font-medium text-cobalt hover:underline"
+                >
+                  Reset filter
+                </button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-border" onMouseLeave={() => setHoveredRowId(null)}>
+                {leaderboard.map((ev, idx) => {
+                  const rank = String(idx + 1).padStart(2, '0');
+                  const metric = primaryMetricLabel(ev);
+                  const isExpanded = expandedId === ev.id;
+                  const isHovered = hoveredRowId === ev.id;
+                  const matchesHoverSlice = !activeSliceMeta || activeSliceMeta.matchEvent(ev);
+                  const regBarPct = ev.capacity > 0 ? Math.min(100, Math.round((ev.registered / ev.capacity) * 100)) : 0;
+                  const inBarPct = ev.capacity > 0 ? Math.min(100, Math.round((ev.checkedIn / ev.capacity) * 100)) : 0;
 
                   return (
                     <li
-                      key={event.id}
+                      key={ev.id}
+                      onMouseEnter={() => setHoveredRowId(ev.id)}
                       className={cn(
-                        'hover-row group relative flex items-center transition-colors',
-                        isFocused && 'bg-cobalt/5',
+                        'transition-opacity duration-200',
+                        !matchesHoverSlice && 'opacity-35',
                       )}
                     >
-                      <Link
-                        to={`/app/events/${event.id}`}
-                        className="grid min-w-0 flex-1 grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 focus-visible:outline-none md:grid-cols-[2.25rem_minmax(0,1.55fr)_minmax(0,0.85fr)_7.25rem]"
+                      <div
+                        className={cn(
+                          'cue-row relative grid grid-cols-1 gap-3 px-5 py-3.5 md:grid-cols-[3rem_minmax(0,1.25fr)_minmax(0,1.55fr)_6.5rem_auto] md:items-center md:gap-4',
+                          isExpanded && 'bg-cobalt/[0.04]',
+                        )}
                       >
-                        {/* Rank cell */}
+                        {/* Rank */}
                         <div className="flex items-center">
                           <span
                             className={cn(
-                              'num inline-flex h-6 w-7 items-center justify-center rounded font-mono text-xs',
-                              isLeader
-                                ? 'border border-cobalt/30 bg-cobalt/10 font-semibold text-cobalt'
-                                : 'text-muted-foreground',
+                              'num inline-grid h-7 w-9 place-items-center rounded-md border text-xs font-semibold',
+                              idx < 3
+                                ? 'border-cobalt/35 bg-cobalt/10 text-cobalt'
+                                : 'border-border bg-paper-sunk/60 text-muted-foreground',
                             )}
                           >
-                            {rank}
+                            #{rank}
                           </span>
                         </div>
 
-                        {/* Event identity + zero-jump hover breakdown */}
+                        {/* Identity */}
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold transition-colors group-hover:text-cobalt">
-                              {event.title}
-                            </span>
-                            <Badge variant={statusTone[event.status] ?? 'muted'} className="px-1.5 py-0 text-[10px]">
-                              {statusLabel[event.status] ?? event.status}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to={`/app/events/${ev.id}`}
+                              className="truncate text-sm font-semibold text-foreground transition-colors hover:text-cobalt"
+                            >
+                              {ev.title}
+                            </Link>
+                            <Badge variant={statusTone[ev.status] ?? 'muted'} className="shrink-0 text-[10px]">
+                              {statusLabel[ev.status] ?? ev.status}
                             </Badge>
                           </div>
-
-                          <div className="relative mt-0.5 h-4 overflow-hidden">
-                            <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground transition-opacity duration-180 group-hover:opacity-0 group-focus-within:opacity-0">
-                              <span>{dateShort(event.starts_at)}</span>
-                              <span aria-hidden>·</span>
-                              <span className="truncate">{event.venue_name ?? 'Venue TBD'}</span>
-                            </div>
-
-                            <div
-                              aria-label="Status breakdown"
-                              className="num absolute inset-0 flex items-center gap-1.5 font-mono text-[10.5px] whitespace-nowrap opacity-0 transition-opacity duration-180 group-hover:opacity-100 group-focus-within:opacity-100"
-                            >
-                              <span className="text-cobalt">Conf {event.confirmed}</span>
-                              <span className="text-border" aria-hidden>·</span>
-                              <span className="text-press">In {event.checkedIn}</span>
-                              <span className="text-border" aria-hidden>·</span>
-                              <span className={event.waitlisted > 0 ? 'text-apricot' : 'text-muted-foreground'}>
-                                WL {event.waitlisted}
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {dateShort(ev.starts_at)} · {ev.venue_name ?? 'Venue TBD'}
+                            {activeSliceMeta && (
+                              <span className="num ml-2 font-medium text-cobalt">
+                                · {activeSliceMeta.sliceValue(ev)} {activeSliceMeta.label.split(' ')[0].toLowerCase()}
                               </span>
-                              <span className="text-border" aria-hidden>·</span>
-                              <span className="text-muted-foreground">Canc {event.cancelled}</span>
-                            </div>
-                          </div>
+                            )}
+                          </p>
                         </div>
 
-                        {/* Comparative Benchmark Bar (spans below on mobile, center column on desktop) */}
-                        <div className="col-span-3 md:col-span-1">
-                          <div className="relative h-2.5 w-full overflow-hidden rounded-[3px] border border-border/70 bg-paper-sunk/90">
-                            {/* Subtle benchmark quarter hairlines */}
-                            <span className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-border/55" aria-hidden />
-                            <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border/55" aria-hidden />
-                            <span className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-border/55" aria-hidden />
-
-                            {/* Registered / primary metric fill */}
-                            {primaryWidth > 0 && (
-                              <span
-                                className={cn(
-                                  'absolute inset-y-0 left-0 rounded-[2px] transition-[width] duration-300 ease-out',
-                                  primaryBarTone,
-                                )}
-                                style={{ width: `${Math.max(2, primaryWidth)}%` }}
-                              />
-                            )}
-
-                            {/* Checked-In high-contrast inner bar overlay */}
-                            {overlayWidth > 0 && (
-                              <span
-                                className="absolute inset-y-0 left-0 rounded-[2px] bg-press transition-[width] duration-300 ease-out"
-                                style={{ width: `${Math.max(1.5, overlayWidth)}%` }}
-                              />
+                        {/* Multi-Layer Interactive Benchmark Bar + Hover Crosshair Tooltip */}
+                        <div className="relative min-w-0">
+                          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span className="num">
+                              {ev.registered}/{ev.capacity} reg ·{' '}
+                              <span className="text-press">{ev.checkedIn} in</span>
+                            </span>
+                            {ev.totalSeats > 0 && (
+                              <span className="num inline-flex items-center gap-1 text-cobalt">
+                                <Armchair className="size-3" /> {ev.seatedCount}/{ev.totalSeats}
+                              </span>
                             )}
                           </div>
-                        </div>
 
-                        {/* Right-aligned monospace readout */}
-                        <div className="col-start-3 row-start-1 flex items-center justify-end gap-1.5 text-right md:col-start-4 md:row-start-1">
-                          <div className="min-w-0">
-                            <div className="flex items-center justify-end gap-1.5">
-                              {event.waitlisted > 0 && sortMetric !== 'waitlist' && (
-                                <span className="num rounded border border-apricot/35 bg-apricot/12 px-1 py-0.5 font-mono text-[10px] leading-none font-medium text-apricot">
-                                  +{event.waitlisted} WL
+                          {/* Hatched Capacity Scale -> Cobalt Registered -> Press-Green Checked-In */}
+                          <div
+                            className="relative mt-1.5 h-3 w-full overflow-hidden rounded-full border border-ink/20"
+                            style={{
+                              backgroundImage:
+                                'repeating-linear-gradient(45deg, #fbfaf6, #fbfaf6 3px, rgba(23,22,27,0.08) 3px, rgba(23,22,27,0.08) 6px)',
+                            }}
+                          >
+                            <div
+                              className="absolute inset-y-0 left-0 rounded-full bg-cobalt/80 transition-[width] duration-300"
+                              style={{ width: `${regBarPct}%` }}
+                            />
+                            <div
+                              className="absolute inset-y-0 left-0 rounded-full bg-press transition-[width] duration-300"
+                              style={{ width: `${inBarPct}%` }}
+                            />
+                          </div>
+
+                          {/* Floating dark-ink crosshair popover on bar row hover */}
+                          {isHovered && !isExpanded && (
+                            <div className="pointer-events-none absolute right-0 bottom-full z-20 mb-2 hidden rounded-lg border border-white/15 bg-[#17161b]/95 px-3 py-1.5 text-[11px] text-[#fbfaf6] shadow-md lg:flex lg:items-center lg:gap-3">
+                              <span className="num text-[#8ba0ff]">Fill {ev.fillRate}%</span>
+                              <span className="num text-[#5ad4b0]">Show-Up {ev.checkinRate}%</span>
+                              {ev.waitlisted > 0 && (
+                                <span className="num text-[#f4a455]">Waitlist {ev.waitlisted}</span>
+                              )}
+                              {ev.totalSeats > 0 && (
+                                <span className="num text-[#fbfaf6]">
+                                  3D {ev.seatedCount}/{ev.totalSeats}
                                 </span>
                               )}
-                              <span className="num font-mono text-sm font-semibold text-foreground">
-                                {primaryValue}
-                              </span>
                             </div>
-                            <div className="num mt-0.5 font-mono text-[11px] text-muted-foreground">
-                              {subValue}
+                          )}
+                        </div>
+
+                        {/* Right-aligned primary sort metric */}
+                        <div className="text-left md:text-right">
+                          <div className="num font-display text-base leading-none font-semibold text-foreground">
+                            {metric.main}
+                          </div>
+                          <div className="num mt-0.5 text-[11px] text-muted-foreground">{metric.sub}</div>
+                        </div>
+
+                        {/* Dedicated Non-Overlapping Expand & Quick Links */}
+                        <div className="flex shrink-0 items-center justify-end gap-1">
+                          {ev.totalSeats > 0 && (
+                            <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs text-cobalt">
+                              <Link to={`/app/events/${ev.id}?tab=seats`} title="Inspect Live 3D Seat Map">
+                                <Box className="size-3.5" /> 3D
+                              </Link>
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedId((prev) => (prev === ev.id ? null : ev.id))}
+                          >
+                            Details
+                            <ChevronDown
+                              className={cn('size-3.5 transition-transform duration-200', isExpanded && 'rotate-180')}
+                            />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Click-to-Expand Inline Event Breakdown Drawer */}
+                      {isExpanded && (
+                        <div className="border-t border-border bg-paper-sunk/40 px-5 py-4">
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">Checked-In / Reg</div>
+                              <div className="num mt-0.5 font-display text-base font-semibold text-press">
+                                {ev.checkedIn} / {ev.registered} ({ev.checkinRate}%)
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">Queue &amp; Cancels</div>
+                              <div className="num mt-0.5 text-sm font-semibold text-foreground">
+                                <span className="text-apricot">{ev.waitlisted} waitlisted</span> ·{' '}
+                                <span className="text-rose">{ev.cancelled} cancelled</span>
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">3D Seat Adoption</div>
+                              <div className="num mt-0.5 font-display text-base font-semibold text-cobalt">
+                                {ev.totalSeats > 0 ? `${ev.seatedCount}/${ev.totalSeats} (${ev.seatedRate}%)` : 'No 3D plan'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">Cost / Guest</div>
+                              <div className="num mt-0.5 font-display text-base font-semibold text-foreground">
+                                {ev.registered > 0 ? money(ev.costPerGuest) : '—'}
+                              </div>
+                            </div>
+                            <div className="flex flex-col justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2.5">
+                              <Link
+                                to={`/app/events/${ev.id}`}
+                                className="inline-flex items-center justify-between text-xs font-medium text-cobalt hover:underline"
+                              >
+                                Open Event Control <ArrowRight className="size-3.5" />
+                              </Link>
+                              {ev.totalSeats > 0 && (
+                                <Link
+                                  to={`/app/events/${ev.id}?tab=seats`}
+                                  className="inline-flex items-center justify-between text-xs font-medium text-press hover:underline"
+                                >
+                                  Open 3D Seat Map <Box className="size-3.5" />
+                                </Link>
+                              )}
                             </div>
                           </div>
-
-                          <ArrowUpRight
-                            className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-all duration-180 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-cobalt group-hover:opacity-100"
-                            aria-hidden
-                          />
                         </div>
-                      </Link>
-
-                      {/* Quick event mix spotlight trigger (in-flow on desktop, zero overlap) */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFocusedEventId((current) => (current === event.id ? 'all' : event.id));
-                          setHoveredSegment(null);
-                        }}
-                        title={isFocused ? 'Reset Ticket Mix to all events' : `Inspect Ticket Mix for ${event.title}`}
-                        aria-label={isFocused ? `Clear Ticket Mix focus for ${event.title}` : `Inspect Ticket Mix for ${event.title}`}
-                        className={cn(
-                          'mr-3 hidden size-6 shrink-0 cursor-pointer place-items-center rounded border text-muted-foreground transition-colors xl:grid',
-                          isFocused
-                            ? 'border-cobalt/40 bg-cobalt/10 text-cobalt'
-                            : 'border-transparent hover:border-cobalt/40 hover:bg-card hover:text-cobalt',
-                        )}
-                      >
-                        <PieChart className="size-3.5" />
-                      </button>
+                      )}
                     </li>
                   );
                 })}
-              </ol>
-            </section>
+              </ul>
+            )}
+          </section>
 
-            {/* Ticket Mix Panel */}
-            <section className="overflow-hidden rounded-lg border bg-card">
-              <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold">Ticket Mix</h2>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Hover a slice or row to spotlight share.
+          {/* VISUALIZATION 3 — INTERACTIVE BUDGET VS. TURNOUT EFFICIENCY MATRIX */}
+          <div className="grid gap-6 lg:grid-cols-12">
+            <section className="stage-card overflow-hidden rounded-2xl lg:col-span-8">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper-sunk/40 px-5 py-3.5">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-foreground">
+                    Spend vs. Attendance Efficiency
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Planned vs. committed spend alongside real cost per registered guest.
                   </p>
                 </div>
-
-                <div
-                  className="inline-flex items-center rounded-md border bg-paper-sunk/70 p-0.5"
-                  role="group"
-                  aria-label="Ticket mix dimension"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMixMode('tiers');
-                      setHoveredSegment(null);
-                    }}
-                    aria-pressed={effectiveMixMode === 'tiers'}
-                    className={cn(
-                      'hover-pill cursor-pointer rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors',
-                      effectiveMixMode === 'tiers'
-                        ? 'border border-border/80 bg-card text-foreground shadow-2xs'
-                        : 'border border-transparent text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    Ticket Tiers
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMixMode('status');
-                      setHoveredSegment(null);
-                    }}
-                    aria-pressed={effectiveMixMode === 'status'}
-                    className={cn(
-                      'hover-pill cursor-pointer rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors',
-                      effectiveMixMode === 'status'
-                        ? 'border border-border/80 bg-card text-foreground shadow-2xs'
-                        : 'border border-transparent text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    Status Mix
-                  </button>
+                <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="inline-block h-2.5 w-4 rounded-xs border border-ink/35"
+                      style={{
+                        backgroundImage:
+                          'repeating-linear-gradient(45deg, #fbfaf6, #fbfaf6 2px, rgba(23,22,27,0.14) 2px, rgba(23,22,27,0.14) 4px)',
+                      }}
+                    />
+                    Planned
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-4 rounded-xs bg-cobalt" /> Actual
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-4 rounded-xs bg-rose" /> Over Plan
+                  </span>
                 </div>
               </header>
 
-              {/* Scope selector: All filtered events OR By Event */}
-              <div className="flex items-center justify-between gap-2 border-b bg-paper-sunk/30 px-4 py-2">
-                <span className="font-mono text-[10px] tracking-[0.09em] text-muted-foreground uppercase">
-                  Scope
-                </span>
-                <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
-                  <div className="w-full max-w-[15rem]">
-                    <Select
-                      value={activeFocusedEvent ? activeFocusedEvent.id : 'all'}
-                      onValueChange={(value) => {
-                        setFocusedEventId(value);
-                        setHoveredSegment(null);
-                      }}
+              <ul className="divide-y divide-border">
+                {enrichedEvents.map((ev) => {
+                  const plannedW = Math.min(100, Math.round((ev.budgetPlanned / maxSpend) * 100));
+                  const actualW = Math.min(100, Math.round((ev.budgetSpent / maxSpend) * 100));
+                  const variance = ev.budgetPlanned - ev.budgetSpent;
+                  return (
+                    <li
+                      key={ev.id}
+                      title={`${ev.title}: ${money(ev.budgetSpent)} actual vs ${money(ev.budgetPlanned)} planned (${ev.budgetUtil}%) · ${money(ev.costPerGuest)}/guest`}
+                      className="grid grid-cols-1 gap-2.5 px-5 py-3.5 sm:grid-cols-[12rem_minmax(0,1fr)_7.5rem] sm:items-center sm:gap-4"
                     >
-                      <SelectTrigger className="h-7 text-xs" aria-label="Filter ticket mix by event">
-                        <SelectValue placeholder="All filtered events" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">
-                          All {statusFilter === 'all' ? 'events' : `${statusFilter} events`} ({filteredEvents.length})
-                        </SelectItem>
-                        {rankedEvents.map((event) => (
-                          <SelectItem key={event.id} value={event.id}>
-                            {event.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {activeFocusedEvent && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 shrink-0"
-                      onClick={() => setFocusedEventId('all')}
-                      aria-label="Clear event focus"
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  )}
-                </div>
-              </div>
+                      <div className="min-w-0">
+                        <Link
+                          to={`/app/events/${ev.id}`}
+                          className="block truncate text-sm font-medium text-foreground hover:text-cobalt"
+                        >
+                          {ev.title}
+                        </Link>
+                        <span className="num text-[11px] text-muted-foreground">
+                          {ev.registered > 0 ? `${money(ev.costPerGuest)} / guest` : 'No guests yet'}
+                        </span>
+                      </div>
 
-              <div className="p-4">
-                {activeMixSegments.length === 0 ? (
-                  <div className="rounded-md border border-dashed border-rule-strong/60 px-4 py-8 text-center text-xs text-muted-foreground">
-                    No registration data recorded for this selection yet.
-                  </div>
-                ) : (
-                  <>
-                    {/* Spotlight readout */}
-                    <div className="mb-2 flex items-baseline justify-between gap-2">
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {spotlightSegment ? (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                            <span className={cn('inline-block size-2 rounded-full', spotlightSegment.dotClass)} />
-                            {spotlightSegment.label}
+                      <div className="grid gap-1.5">
+                        {/* Planned hatched track */}
+                        <div className="flex items-center gap-2">
+                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-paper-sunk/60">
+                            <div
+                              className="h-full rounded-full border border-ink/30"
+                              style={{
+                                width: `${Math.max(ev.budgetPlanned > 0 ? 4 : 0, plannedW)}%`,
+                                backgroundImage:
+                                  'repeating-linear-gradient(45deg, #fbfaf6, #fbfaf6 3px, rgba(23,22,27,0.12) 3px, rgba(23,22,27,0.12) 6px)',
+                              }}
+                            />
+                          </div>
+                          <span className="num w-16 text-right text-[11px] text-muted-foreground">
+                            {money(ev.budgetPlanned)}
                           </span>
-                        ) : (
-                          <span>
-                            {effectiveMixMode === 'tiers' ? 'Tier distribution' : 'Status distribution'}
-                          </span>
-                        )}
-                      </span>
-                      <span className="num font-mono text-xs font-medium text-foreground">
-                        {spotlightSegment
-                          ? `${spotlightSegment.count.toLocaleString()} (${formatPct(spotlightSegment.share)})`
-                          : `${activeMixTotal.toLocaleString()} total`}
-                      </span>
-                    </div>
+                        </div>
 
-                    {/* Top Proportional Stacked Bar */}
-                    <div
-                      className="flex h-3 w-full gap-[2px] overflow-hidden rounded-[3px] bg-paper-sunk p-[1px] ring-1 ring-border/70"
-                      role="img"
-                      aria-label={`Proportional ${effectiveMixMode === 'tiers' ? 'ticket tier' : 'registration status'} breakdown`}
-                      onMouseLeave={() => setHoveredSegment(null)}
-                    >
-                      {activeMixSegments.map((segment) => {
-                        const dimmed = hoveredSegment !== null && hoveredSegment !== segment.key;
-                        return (
-                          <button
-                            key={segment.key}
-                            type="button"
-                            onMouseEnter={() => setHoveredSegment(segment.key)}
-                            onFocus={() => setHoveredSegment(segment.key)}
-                            onBlur={() => setHoveredSegment(null)}
-                            style={{ width: `${Math.max(1.5, segment.share)}%` }}
-                            title={`${segment.label}: ${segment.count} (${formatPct(segment.share)})`}
-                            aria-label={`${segment.label}: ${segment.count} (${formatPct(segment.share)})`}
+                        {/* Actual spend bar */}
+                        <div className="flex items-center gap-2">
+                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-paper-sunk/60">
+                            <div
+                              className={cn(
+                                'h-full rounded-full transition-[width] duration-300',
+                                ev.overBudget ? 'bg-rose' : 'bg-cobalt',
+                              )}
+                              style={{ width: `${Math.max(ev.budgetSpent > 0 ? 4 : 0, actualW)}%` }}
+                            />
+                          </div>
+                          <span
                             className={cn(
-                              'h-full cursor-pointer rounded-[2px] transition-opacity duration-150 focus-visible:outline-none',
-                              segment.barClass,
-                              dimmed ? 'opacity-35' : 'opacity-100',
-                            )}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    {/* Ranked Mix Leaderboard Rows */}
-                    <ul
-                      className="mt-4 divide-y divide-border/75 border-t"
-                      onMouseLeave={() => setHoveredSegment(null)}
-                    >
-                      {activeMixSegments.map((segment) => {
-                        const dimmed = hoveredSegment !== null && hoveredSegment !== segment.key;
-                        const active = hoveredSegment === segment.key;
-                        return (
-                          <li
-                            key={segment.key}
-                            onMouseEnter={() => setHoveredSegment(segment.key)}
-                            onFocus={() => setHoveredSegment(segment.key)}
-                            onBlur={() => setHoveredSegment(null)}
-                            tabIndex={0}
-                            className={cn(
-                              'hover-row grid grid-cols-[minmax(0,9.5rem)_1fr_auto_3.25rem] items-center gap-2.5 px-2 py-2.5 text-xs transition-opacity duration-150 focus-visible:outline-none',
-                              dimmed && 'opacity-40',
-                              active && 'bg-accent/55',
+                              'num w-16 text-right text-[11px] font-medium',
+                              ev.overBudget ? 'text-rose' : 'text-foreground',
                             )}
                           >
-                            <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
-                              <span className={cn('size-2 shrink-0 rounded-full', segment.dotClass)} />
-                              <span className="truncate">{segment.label}</span>
-                            </span>
+                            {money(ev.budgetSpent)}
+                          </span>
+                        </div>
+                      </div>
 
-                            <span className="h-2 w-full overflow-hidden rounded-[2px] bg-paper-sunk">
-                              <span
-                                className={cn(
-                                  'block h-full rounded-[2px] transition-[width] duration-300 ease-out',
-                                  segment.barClass,
-                                )}
-                                style={{ width: `${Math.max(2, segment.share)}%` }}
-                              />
-                            </span>
+                      <div className="text-left sm:text-right">
+                        <div
+                          className={cn(
+                            'num text-xs font-semibold',
+                            ev.overBudget ? 'text-rose' : 'text-press',
+                          )}
+                        >
+                          {ev.budgetUtil}% of plan
+                        </div>
+                        <div className="num text-[11px] text-muted-foreground">
+                          {variance < 0 ? `−${money(Math.abs(variance))}` : `+${money(variance)}`}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
 
-                            <span className="num font-mono font-medium text-foreground">
-                              {segment.count.toLocaleString()}
-                            </span>
+            {/* Right 4 cols — Category & Ticket Tier Summary */}
+            <aside className="stage-card flex flex-col justify-between overflow-hidden rounded-2xl lg:col-span-4">
+              <div>
+                <header className="border-b border-border bg-paper-sunk/40 px-5 py-3.5">
+                  <h2 className="font-display text-base font-semibold text-foreground">Category &amp; Ticket Mix</h2>
+                  <p className="text-xs text-muted-foreground">Live workspace rollup across active tickets.</p>
+                </header>
 
-                            <span className="num text-right font-mono text-muted-foreground">
-                              {formatPct(segment.share)}
+                <div className="grid gap-5 p-5">
+                  <div>
+                    <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                      By Category
+                    </span>
+                    <ul className="mt-2.5 grid gap-2">
+                      {categories.map((cat) => {
+                        const maxCat = Math.max(1, ...categories.map((c) => c.registrations));
+                        const pct = Math.max(4, Math.round((cat.registrations / maxCat) * 100));
+                        return (
+                          <li key={cat.category} className="grid grid-cols-[6rem_1fr_auto] items-center gap-2.5 text-xs">
+                            <span className="truncate font-medium capitalize text-foreground">{cat.category}</span>
+                            <span className="h-2 overflow-hidden rounded-full bg-paper-sunk">
+                              <span className="block h-full rounded-full bg-cobalt" style={{ width: `${pct}%` }} />
                             </span>
+                            <span className="num text-muted-foreground">{cat.registrations}</span>
                           </li>
                         );
                       })}
                     </ul>
-                  </>
-                )}
+                  </div>
+
+                  <div className="border-t border-border pt-4">
+                    <span className="num text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                      Ticket Tiers
+                    </span>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {ticketTypes.map((tier) => (
+                        <span
+                          key={tier.ticket_type}
+                          className="num inline-flex items-center gap-1.5 rounded-full border border-border bg-paper-sunk/50 px-2.5 py-1 text-xs"
+                        >
+                          <span className="capitalize text-foreground">{tier.ticket_type}</span>
+                          <span className="font-semibold text-cobalt">{tier.count}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
-            </section>
+
+              <footer className="border-t border-border bg-paper-sunk/30 px-5 py-3 text-xs text-muted-foreground">
+                <div className="flex items-center justify-between">
+                  <span>Paid Out Total</span>
+                  <span className="num font-semibold text-foreground">{money(totals?.budget_paid ?? 0)}</span>
+                </div>
+              </footer>
+            </aside>
           </div>
-
-          {/* 4. Preserved Secondary Report Data — Financial & Category Breakdowns */}
-          <section className="overflow-hidden rounded-lg border bg-card">
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-              <div>
-                <h2 className="text-sm font-semibold">Budget &amp; Attendance Ledger</h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Event-by-event commitment, turnout, and budget variance in monospace alignment.
-                </p>
-              </div>
-              <span className="num font-mono text-xs text-muted-foreground">
-                Variance:{' '}
-                <strong className={cn('font-semibold', kpis.variance < 0 ? 'text-rose' : 'text-press')}>
-                  {kpis.variance < 0 ? '−' : '+'}
-                  {money(Math.abs(kpis.variance))}
-                </strong>
-              </span>
-            </header>
-
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-paper-sunk/30 font-mono text-[11px] uppercase">
-                    <TableHead>Event</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead className="text-right">Cap</TableHead>
-                    <TableHead className="text-right">Reg</TableHead>
-                    <TableHead className="text-right">Attended</TableHead>
-                    <TableHead className="text-right">Turnout</TableHead>
-                    <TableHead className="text-right">Budget</TableHead>
-                    <TableHead className="text-right">Variance</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rankedEvents.map((event) => {
-                    const eventVariance = event.budgetPlanned - event.budgetActual;
-                    return (
-                      <TableRow key={event.id} className="transition-colors hover:bg-accent/50">
-                        <TableCell>
-                          <Link
-                            to={`/app/events/${event.id}`}
-                            className="font-medium text-foreground hover:text-cobalt hover:underline"
-                          >
-                            {event.title}
-                          </Link>
-                          <div className="text-xs text-muted-foreground capitalize">
-                            {event.category} · {statusLabel[event.status] ?? event.status}
-                          </div>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {dateShort(event.starts_at)}
-                        </TableCell>
-                        <TableCell className="num text-right font-mono text-xs">{event.capacity}</TableCell>
-                        <TableCell className="num text-right font-mono text-xs">{event.registered}</TableCell>
-                        <TableCell className="num text-right font-mono text-xs">{event.checkedIn}</TableCell>
-                        <TableCell
-                          className={cn(
-                            'num text-right font-mono text-xs font-medium',
-                            event.checkinRate >= 80
-                              ? 'text-press'
-                              : event.checkinRate >= 50
-                                ? 'text-apricot'
-                                : 'text-muted-foreground',
-                          )}
-                        >
-                          {formatPct(event.checkinRate, 0)}
-                        </TableCell>
-                        <TableCell className="num text-right font-mono text-xs">
-                          <div>{money(event.budgetActual)}</div>
-                          <div className="text-[11px] text-muted-foreground">of {money(event.budgetPlanned)}</div>
-                        </TableCell>
-                        <TableCell
-                          className={cn(
-                            'num text-right font-mono text-xs font-medium',
-                            eventVariance < 0 ? 'text-rose' : 'text-press',
-                          )}
-                        >
-                          {eventVariance < 0 ? '−' : '+'}
-                          {money(Math.abs(eventVariance))}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-                <TableFooter>
-                  <TableRow className="font-mono text-xs">
-                    <TableCell colSpan={2} className="font-semibold">
-                      Total ({rankedEvents.length})
-                    </TableCell>
-                    <TableCell className="num text-right">{kpis.capacity}</TableCell>
-                    <TableCell className="num text-right">{kpis.registered}</TableCell>
-                    <TableCell className="num text-right">{kpis.checkedIn}</TableCell>
-                    <TableCell className="num text-right">{formatPct(kpis.checkinRate, 0)}</TableCell>
-                    <TableCell className="num text-right">{money(kpis.actual)}</TableCell>
-                    <TableCell
-                      className={cn('num text-right font-semibold', kpis.variance < 0 ? 'text-rose' : 'text-press')}
-                    >
-                      {kpis.variance < 0 ? '−' : '+'}
-                      {money(Math.abs(kpis.variance))}
-                    </TableCell>
-                  </TableRow>
-                </TableFooter>
-              </Table>
-            </div>
-          </section>
-
-          {/* Category Performance Rail */}
-          <section className="overflow-hidden rounded-lg border bg-card">
-            <header className="flex items-center justify-between border-b px-4 py-3">
-              <h2 className="text-sm font-semibold">Registrations by Category</h2>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {categoryBreakdown.length} categor{categoryBreakdown.length === 1 ? 'y' : 'ies'}
-              </span>
-            </header>
-            <ul className="divide-y divide-border/75">
-              {categoryBreakdown.map((item) => {
-                const catCheckinPct = item.registrations > 0 ? (item.checkedIn / item.registrations) * 100 : 0;
-                return (
-                  <li
-                    key={item.category}
-                    className="hover-row grid grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-4 px-4 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium capitalize text-foreground">{item.category}</div>
-                      <div className="font-mono text-[10px] text-muted-foreground">
-                        {item.events} event{item.events === 1 ? '' : 's'}
-                      </div>
-                    </div>
-                    <div className="relative h-2 overflow-hidden rounded-[2px] bg-paper-sunk">
-                      {item.registrations > 0 && (
-                        <span
-                          className="absolute inset-y-0 left-0 rounded-[2px] bg-cobalt/40 transition-[width] duration-300"
-                          style={{ width: `${Math.max(2, item.share)}%` }}
-                        />
-                      )}
-                      {item.checkedIn > 0 && (
-                        <span
-                          className="absolute inset-y-0 left-0 rounded-[2px] bg-press transition-[width] duration-300"
-                          style={{
-                            width: `${Math.max(1.5, (item.share * catCheckinPct) / 100)}%`,
-                          }}
-                        />
-                      )}
-                    </div>
-                    <div className="num text-right font-mono">
-                      <span className="font-medium text-foreground">{item.registrations}</span>
-                      <span className="ml-1.5 text-[11px] text-muted-foreground">
-                        ({item.checkedIn} in)
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
         </>
       )}
-
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 font-mono text-[11px] text-muted-foreground">
-        <span>
-          {totals.events ?? allEvents.length} total events · {totals.registrations ?? kpis.registered} registrations ·{' '}
-          {totals.budget_paid ? money(totals.budget_paid) : '₱0'} paid out
-        </span>
-        <span>Live Postgres telemetry</span>
-      </footer>
     </div>
   );
 }

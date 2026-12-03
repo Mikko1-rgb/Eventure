@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CircleCheck, Mail, Printer } from 'lucide-react';
+import { ArrowLeft, CircleCheck, MessageSquareHeart, Pencil, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { FeedbackComposer, StarRatingDisplay } from '@/components/feedback-form.jsx';
 import { ErrorNote, PageLoading } from '@/components/shared.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,26 +15,17 @@ export default function TicketDetailPage() {
   const { id } = useParams();
   const registration = useApi(`/api/registrations/${id}`);
   const qr = useApi(`/api/registrations/${id}/qr`);
-  const [resending, setResending] = useState(false);
+
+  const [editingFeedback, setEditingFeedback] = useState(false);
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
 
   if (registration.loading && !registration.data) return <PageLoading rows={2} />;
   if (registration.error) return <ErrorNote error={registration.error} />;
   if (!registration.data) return null;
 
   const ticket = registration.data.registration;
-
-  async function resendEmail() {
-    setResending(true);
-    try {
-      const { emailDelivery } = await api(`/api/registrations/${ticket.id}/resend`, { method: 'POST' });
-      if (emailDelivery?.sent) toast.success(`Ticket emailed to ${ticket.attendee_email}`);
-      else toast.warning(emailDelivery?.message ?? 'Email could not be sent');
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setResending(false);
-    }
-  }
+  const savedFeedback = registration.data.feedback ?? null;
 
   async function cancel() {
     if (!window.confirm('Cancel this registration? The seat goes to the next person waiting.')) return;
@@ -46,6 +38,24 @@ export default function TicketDetailPage() {
     }
   }
 
+  async function submitFeedback(payload) {
+    setSubmittingFeedback(true);
+    setFeedbackError('');
+    try {
+      await api(`/api/registrations/${ticket.id}/feedback`, {
+        method: 'POST',
+        body: payload,
+      });
+      toast.success(savedFeedback ? 'Feedback updated' : 'Feedback submitted — thank you!');
+      setEditingFeedback(false);
+      registration.reload();
+    } catch (err) {
+      setFeedbackError(err.message);
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  }
+
   return (
     <div className="reveal">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
@@ -55,11 +65,6 @@ export default function TicketDetailPage() {
           </Link>
         </Button>
         <div className="flex gap-2">
-          {ticket.status !== 'cancelled' && (
-            <Button variant="outline" size="sm" onClick={resendEmail} disabled={resending}>
-              <Mail /> {resending ? 'Sending…' : 'Resend email'}
-            </Button>
-          )}
           <Button variant="outline" size="sm" onClick={() => window.print()}>
             <Printer /> Print
           </Button>
@@ -101,6 +106,12 @@ export default function TicketDetailPage() {
             <p className="text-xs text-muted-foreground">{ticket.attendee_email}</p>
 
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+              {ticket.seat_label && (
+                <div className="col-span-2 rounded-lg border border-press/30 bg-press/8 px-3 py-2">
+                  <dt className="num text-[10px] font-semibold tracking-[0.14em] text-press/80 uppercase">Seat</dt>
+                  <dd className="mt-0.5 font-display text-base font-semibold text-press">{ticket.seat_label}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-xs text-muted-foreground">Ticket</dt>
                 <dd className="capitalize">{ticket.ticket_type}</dd>
@@ -144,6 +155,72 @@ export default function TicketDetailPage() {
           One scan checks you in. Keep this code to yourself — it admits one person.
         </div>
       </article>
+
+      {/* Attendee Feedback Card right below the boarding pass */}
+      {ticket.status !== 'cancelled' && (
+        <section className="no-print mx-auto mt-6 max-w-lg overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+          <header className="flex items-center justify-between gap-2 border-b border-border bg-paper-sunk/40 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <MessageSquareHeart className="size-4 text-apricot" />
+              <h2 className="font-display text-sm font-semibold text-foreground">
+                {savedFeedback ? 'Your Event Feedback' : 'Leave Event Feedback'}
+              </h2>
+            </div>
+            {savedFeedback && !editingFeedback && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-cobalt"
+                onClick={() => setEditingFeedback(true)}
+              >
+                <Pencil className="size-3" /> Edit
+              </Button>
+            )}
+          </header>
+
+          <div className="p-5">
+            {savedFeedback && !editingFeedback ? (
+              <div className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StarRatingDisplay rating={savedFeedback.rating} size="md" />
+                    <span className="num text-sm font-semibold text-foreground">{savedFeedback.rating}.0 / 5.0</span>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">Saved {dateTime(savedFeedback.updatedAt)}</span>
+                </div>
+
+                {savedFeedback.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedFeedback.tags.map((tag) => (
+                      <Badge key={tag} variant="outline" className="bg-paper-sunk/40 text-[11px]">
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+
+                {savedFeedback.comment ? (
+                  <p className="rounded-lg border border-border bg-paper-sunk/30 px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
+                    {savedFeedback.comment}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">No written comment added.</p>
+                )}
+              </div>
+            ) : (
+              <FeedbackComposer
+                key={savedFeedback?.updatedAt ?? 'new'}
+                initialFeedback={savedFeedback}
+                submitting={submittingFeedback}
+                error={feedbackError}
+                onSubmit={submitFeedback}
+                onCancel={savedFeedback ? () => setEditingFeedback(false) : undefined}
+              />
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

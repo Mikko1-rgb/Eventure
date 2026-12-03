@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, ExternalLink, ScanLine } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -57,63 +56,33 @@ export function ErrorNote({ error }) {
   );
 }
 
-const statToneChip = {
-  primary: 'bg-cobalt/10 text-cobalt',
-  rose: 'bg-rose/12 text-rose',
-  press: 'bg-press/10 text-press',
-  apricot: 'bg-apricot/12 text-apricot',
-};
-
-// Tactile KPI tally cards: crisp borders, -2px hover lift, soft shadow bloom,
-// and subtle icon micro-scale without shifting surrounding layout.
+// Tactile KPI cards: -2px lift, crisp cobalt border tint, soft shadow bloom,
+// and an icon chip that scales gently on hover without shifting layout.
 export function StatBand({ stats }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {stats.map((stat) => {
         const Icon = stat.icon;
-        const inner = (
-          <>
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs text-muted-foreground">{stat.label}</div>
+        return (
+          <div
+            key={stat.label}
+            title={stat.tooltip}
+            className="hover-card group rounded-lg border bg-card px-4 py-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-muted-foreground transition-colors duration-200 group-hover:text-foreground/80">
+                {stat.label}
+              </div>
               {Icon && (
-                <span
-                  className={cn(
-                    'grid size-7 shrink-0 place-items-center rounded-md transition-transform duration-200 ease-out group-hover:scale-[1.06]',
-                    statToneChip[stat.tone] ?? statToneChip.primary,
-                  )}
-                  aria-hidden
-                >
+                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-muted/80 text-muted-foreground transition-all duration-200 ease-out group-hover:scale-[1.06] group-hover:bg-cobalt/10 group-hover:text-cobalt">
                   <Icon className="size-3.5" />
                 </span>
               )}
             </div>
-            <div className="num mt-1.5 font-display text-[clamp(1.4rem,2.6vw,1.9rem)] leading-none font-semibold">
+            <div className="num mt-2 font-display text-[clamp(1.4rem,2.6vw,1.9rem)] leading-none font-semibold">
               {stat.value}
             </div>
-            {stat.note && (
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="truncate">{stat.note}</span>
-                {stat.href && (
-                  <ArrowRight
-                    className="size-3 shrink-0 opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-75 group-focus-visible:opacity-75"
-                    aria-hidden
-                  />
-                )}
-              </div>
-            )}
-          </>
-        );
-
-        const cardClass =
-          'group hover-card block rounded-lg border bg-card px-4 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
-
-        return stat.href ? (
-          <Link key={stat.label} to={stat.href} title={stat.tooltip} className={cardClass}>
-            {inner}
-          </Link>
-        ) : (
-          <div key={stat.label} title={stat.tooltip} className={cardClass}>
-            {inner}
+            {stat.note && <div className="mt-1.5 text-xs text-muted-foreground">{stat.note}</div>}
           </div>
         );
       })}
@@ -129,27 +98,32 @@ const accentBar = {
   slate: 'bg-ink-faint',
 };
 
-export function EventTicket({ event, href, children }) {
+export function EventTicket({ event, href, actions, children }) {
   const { day, month } = stubDate(event.starts_at);
   const fill = event.capacity > 0 ? Math.round((event.registered / event.capacity) * 100) : 0;
   const soon = daysUntil(event.starts_at);
-  const accentClass = accentBar[event.accent] ?? 'bg-cobalt';
-  const hasPublicLink = Boolean(event.slug && ['published', 'live', 'completed'].includes(event.status));
-  const capacityTooltip = `${event.registered} of ${event.capacity} seats filled (${fill}%)`;
+  const seatsLeft = Math.max(0, event.capacity - event.registered);
+  const has3DSeats = (event.totalSeats ?? 0) > 0;
+
+  const timingLabel =
+    soon < 0 ? (
+      <span className="num text-[11px] text-muted-foreground">Past</span>
+    ) : soon <= 7 ? (
+      <span className="num text-[11px] font-medium text-rose">{soon === 0 ? 'Today' : `${soon}d to go`}</span>
+    ) : (
+      <span className="num text-[11px] text-muted-foreground">{dateShort(event.starts_at)}</span>
+    );
 
   return (
-    <article className="ticket-stub group hover-card relative flex flex-col overflow-hidden">
-      <div className={cn('h-1 w-full transition-[filter] duration-200 group-hover:brightness-110', accentClass)} />
-      <span
-        aria-hidden
+    <article className="ticket-stub hover-card group flex h-full flex-col overflow-hidden">
+      <div
         className={cn(
-          'pointer-events-none absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full opacity-0 transition-all duration-200 ease-out group-hover:opacity-100 group-focus-within:opacity-100',
-          accentClass,
+          'h-1 w-full shrink-0 transition-[filter] duration-200 group-hover:brightness-110',
+          accentBar[event.accent] ?? 'bg-cobalt',
         )}
       />
-
-      <div className="flex items-start gap-4 px-4 pt-4 pb-4">
-        <div className="w-11 shrink-0 rounded-md py-0.5 text-center transition-colors duration-200 group-hover:bg-accent/60">
+      <div className="flex flex-1 items-start gap-4 px-4 pt-4 pb-4">
+        <div className="w-11 shrink-0 text-center">
           <div className="font-display text-xl leading-none font-semibold">{day}</div>
           <div className="mt-1 text-[0.65rem] tracking-[0.14em] text-muted-foreground">{month}</div>
         </div>
@@ -157,24 +131,24 @@ export function EventTicket({ event, href, children }) {
           <div className="flex items-start justify-between gap-2">
             <h3 className="truncate text-[0.98rem] leading-snug font-semibold">
               {href ? (
-                <Link to={href} className="transition-colors hover:text-cobalt">
+                <Link to={href} className="transition-colors duration-150 hover:text-cobalt">
                   {event.title}
                 </Link>
               ) : (
                 event.title
               )}
             </h3>
-            <Badge variant={statusTone[event.status] ?? 'muted'} className="hover-pill">
+            <Badge variant={statusTone[event.status] ?? 'muted'} className="hover-pill shrink-0">
               {statusLabel[event.status] ?? event.status}
             </Badge>
           </div>
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+          <p className="mt-1 line-clamp-2 min-h-[2.5rem] text-sm text-muted-foreground">
             {event.summary ?? event.description ?? 'No description yet.'}
           </p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span>{event.venue_name ?? 'Venue to be confirmed'}</span>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+            <span className="truncate">{event.venue_name ?? 'Venue to be confirmed'}</span>
             <span aria-hidden>·</span>
-            <span>{range(event.starts_at, event.ends_at)}</span>
+            <span className="truncate">{range(event.starts_at, event.ends_at)}</span>
           </div>
         </div>
       </div>
@@ -184,57 +158,36 @@ export function EventTicket({ event, href, children }) {
         <span className="ticket-notch ticket-notch-right" />
       </div>
 
-      <div className="mt-auto px-4 py-3" title={capacityTooltip}>
-        <div className="flex items-baseline justify-between text-xs text-muted-foreground">
-          <span className="num">
-            {event.registered}/{event.capacity} seats
-          </span>
-          <span className="num">{fill}%</span>
+      {/* Dedicated non-overlapping Capacity + 3D Seats row */}
+      <div
+        className="px-4 pt-3 pb-3"
+        title={`${event.registered} registered of ${event.capacity} capacity (${seatsLeft} remaining)`}
+      >
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="num whitespace-nowrap text-foreground/90">
+              {event.registered}/{event.capacity} guests
+            </span>
+            {has3DSeats && (
+              <span className="num truncate rounded-full border border-cobalt/25 bg-cobalt/[0.07] px-2 py-0.5 text-[10px] font-medium text-cobalt">
+                {event.seatedCount ?? 0}/{event.totalSeats} 3D seats
+              </span>
+            )}
+          </div>
+          <span className="num shrink-0 font-semibold text-foreground">{fill}%</span>
         </div>
         <Progress value={fill} tone={fill >= 95 ? 'rose' : fill >= 70 ? 'apricot' : 'primary'} className="mt-1.5" />
       </div>
 
-      {href && (
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-paper-sunk/25 px-4 py-2">
-          {soon < 0 ? (
-            <span className="text-xs text-muted-foreground">Past</span>
-          ) : soon <= 7 ? (
-            <span className="text-xs font-medium text-rose">{soon === 0 ? 'Today' : `${soon}d to go`}</span>
-          ) : (
-            <span className="text-xs text-muted-foreground">{dateShort(event.starts_at)}</span>
-          )}
-
-          <div className="hover-reveal flex items-center gap-1">
-            <Link
-              to={`${href}?tab=door`}
-              className="hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
-              title="Open door check-in desk"
-            >
-              <ScanLine className="size-3" />
-              Desk
-            </Link>
-            {hasPublicLink && (
-              <a
-                href={`/invite/${encodeURIComponent(event.slug)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
-                title="Open public guest invitation page"
-              >
-                <ExternalLink className="size-3" />
-                Share
-              </a>
-            )}
-            <Link
-              to={href}
-              className="group/open hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-cobalt hover:border-cobalt/25 hover:bg-cobalt/8"
-            >
-              Details
-              <ArrowRight className="size-3 transition-transform duration-180 group-hover/open:translate-x-0.5" />
-            </Link>
+      {/* Dedicated reserved Action Bar — NEVER overlaps fill % or progress bar */}
+      <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-paper-sunk/30 px-4 py-2.5">
+        <div className="shrink-0">{timingLabel}</div>
+        {actions && (
+          <div className="flex shrink-0 items-center gap-1 opacity-85 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+            {actions}
           </div>
-        </div>
-      )}
+        )}
+      </div>
       {children}
     </article>
   );
@@ -310,31 +263,27 @@ export function TrendChart({ data, height = 190 }) {
 export function BarList({ items, valueKey = 'registrations', labelKey = 'category', format = (v) => v }) {
   const max = Math.max(1, ...items.map((item) => item[valueKey]));
   return (
-    <ul className="grid gap-1.5">
-      {items.map((item) => {
-        const value = item[valueKey];
-        const share = Math.round((value / max) * 100);
-        return (
-          <li
-            key={item[labelKey]}
-            title={`${item[labelKey]}: ${format(value)}${item.checked_in !== undefined ? ` (${item.checked_in} checked in)` : ''}`}
-            className="group -mx-2 grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 rounded-md px-2 py-1 text-sm transition-colors duration-180 hover:bg-accent/55"
-          >
-            <span className="truncate text-muted-foreground capitalize transition-colors group-hover:text-foreground">
-              {item[labelKey]}
-            </span>
-            <span className="progress-track h-2 overflow-hidden rounded-full bg-muted">
-              <span
-                className="progress-fill block h-full rounded-full bg-cobalt"
-                style={{ width: `${Math.max(3, share)}%` }}
-              />
-            </span>
-            <span className="num text-xs tabular-nums text-muted-foreground transition-colors group-hover:text-foreground">
-              {format(value)}
-            </span>
-          </li>
-        );
-      })}
+    <ul className="grid gap-1">
+      {items.map((item) => (
+        <li
+          key={item[labelKey]}
+          title={`${item[labelKey]}: ${format(item[valueKey])}`}
+          className="hover-row group -mx-2 grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-sm"
+        >
+          <span className="truncate text-muted-foreground capitalize transition-colors duration-150 group-hover:text-foreground">
+            {item[labelKey]}
+          </span>
+          <span className="h-2 overflow-hidden rounded-full bg-muted">
+            <span
+              className="progress-sheen block h-full rounded-full bg-cobalt transition-[width,filter] duration-200 group-hover:brightness-110"
+              style={{ width: `${Math.max(3, (item[valueKey] / max) * 100)}%` }}
+            />
+          </span>
+          <span className="num text-xs tabular-nums transition-colors duration-150 group-hover:text-cobalt">
+            {format(item[valueKey])}
+          </span>
+        </li>
+      ))}
       {items.length === 0 && <li className="text-sm text-muted-foreground">Nothing recorded yet.</li>}
     </ul>
   );
@@ -343,13 +292,14 @@ export function BarList({ items, valueKey = 'registrations', labelKey = 'categor
 export function BudgetMeter({ planned, actual }) {
   const over = actual > planned;
   const percent = planned > 0 ? Math.round((actual / planned) * 100) : 0;
-  const variance = planned - actual;
-  const tooltip = `Committed ${money(actual)} of ${money(planned)} planned (${variance >= 0 ? `${money(variance)} remaining` : `${money(Math.abs(variance))} over plan`})`;
-
+  const diff = Math.abs(planned - actual);
   return (
-    <div className="group" title={tooltip}>
+    <div
+      className="group"
+      title={`${money(actual)} committed of ${money(planned)} planned (${money(diff)} ${over ? 'over' : 'remaining'})`}
+    >
       <div className="flex items-baseline justify-between text-sm">
-        <span className="num font-medium">{money(actual)}</span>
+        <span className="num">{money(actual)}</span>
         <span className={cn('num text-xs', over ? 'text-rose' : 'text-muted-foreground')}>
           {over ? `${percent}% of plan` : `${percent}% of ${money(planned)}`}
         </span>

@@ -8,19 +8,19 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "concurrently -k -n api,web \"node --watch src/server.js\" \"node scripts/wait-for-api.js && vite\"",
-    "dev:api": "node --watch src/server.js",
+    "dev": "concurrently -k -n api,web \"node --watch-path=src src/server.js\" \"node scripts/wait-for-api.js && vite\"",
+    "dev:api": "node --watch-path=src src/server.js",
     "dev:web": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "prepare": "git config core.hooksPath .githooks || true",
+    "prepare": "node -e \"try{require('node:child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
     "migrate": "node scripts/migrate.js",
     "pretest": "npm run build",
     "test": "node test/smoke.test.mjs",
     "db": "node scripts/dev-db.js",
     "seed": "node scripts/seed.js",
     "seed:demo": "node scripts/seed-demo.js",
-    "db:reset": "rm -rf .pgdata"
+    "db:reset": "node -e \"require('node:fs').rmSync('.pgdata',{recursive:true,force:true})\""
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",
@@ -41,7 +41,8 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",

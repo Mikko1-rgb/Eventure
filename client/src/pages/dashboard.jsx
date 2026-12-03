@@ -1,751 +1,686 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  Armchair,
   ArrowRight,
+  Box,
   CalendarDays,
   CheckCircle2,
-  ExternalLink,
-  Flame,
+  ChevronLeft,
+  ChevronRight,
+  Link2,
   MapPin,
-  PhilippinePeso,
   Plus,
   RefreshCw,
   ScanLine,
-  TrendingUp,
+  Sparkles,
   Users,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
-import { AssistantMascot } from '@/components/assistant-mascot.jsx';
-import { OverviewChart } from '@/components/overview-chart.jsx';
-import { Empty, PageHeader } from '@/components/shared.jsx';
+import EventFormDialog from '@/components/event-form.jsx';
+import { OverviewGraph } from '@/components/overview-graph.jsx';
+import { Empty } from '@/components/shared.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
-import { compact, daysUntil, money, range, relative, statusLabel, statusTone, stubDate } from '@/lib/format';
+import { money, range, statusLabel, statusTone, stubDate } from '@/lib/format';
 import { useAnalyticsStream, useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
-function DashboardSkeleton() {
+function greetingPrefix() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function countdownLabel(targetIso) {
+  const diffMs = new Date(targetIso).getTime() - Date.now();
+  if (diffMs <= 0) return 'in progress';
+  const totalHours = Math.floor(diffMs / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0) return `in ${days}d ${hours}h`;
+  const mins = Math.max(1, Math.floor((diffMs % 3600000) / 60000));
+  return hours > 0 ? `in ${hours}h ${mins}m` : `in ${mins}m`;
+}
+
+function openEvie(prompt = '') {
+  window.dispatchEvent(new CustomEvent('evie:open', { detail: { prompt } }));
+}
+
+function RingGauge({ value = 0, label, detail, color = 'var(--cobalt)' }) {
+  const pct = Math.min(100, Math.max(0, Math.round(value)));
+  const r = 24;
+  const c = 2 * Math.PI * r;
+  const offset = c - (pct / 100) * c;
+
   return (
-    <div className="grid gap-6" aria-busy="true" aria-live="polite">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div
-            key={index}
-            className="h-32 animate-pulse rounded-lg border border-border/70 bg-card/70"
-            style={{ animationDelay: `${index * 60}ms` }}
+    <div className="flex items-center gap-3 rounded-xl border border-border bg-paper-sunk/40 px-3 py-2.5">
+      <div className="relative grid size-14 shrink-0 place-items-center">
+        <svg viewBox="0 0 60 60" className="size-14 -rotate-90" aria-hidden>
+          <circle cx="30" cy="30" r={r} fill="none" stroke="rgba(23, 22, 27, 0.10)" strokeWidth="4.5" />
+          <circle
+            cx="30"
+            cy="30"
+            r={r}
+            fill="none"
+            stroke={color}
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={offset}
+            style={{ transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
           />
-        ))}
+        </svg>
+        <span className="num absolute text-xs font-semibold text-foreground">{pct}%</span>
       </div>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <div className="h-[390px] animate-pulse rounded-lg border border-border/70 bg-card/70 lg:col-span-8" />
-        <div className="grid gap-4 lg:col-span-4">
-          <div className="h-44 animate-pulse rounded-lg border border-border/70 bg-card/70" />
-          <div className="h-48 animate-pulse rounded-lg border border-border/70 bg-card/70" />
-        </div>
+      <div className="min-w-0">
+        <div className="text-[11px] text-muted-foreground">{label}</div>
+        <div className="num mt-0.5 truncate text-xs font-medium text-foreground">{detail}</div>
       </div>
-      <div className="h-48 animate-pulse rounded-lg border border-border/70 bg-card/70" />
-      <span className="sr-only">Loading dashboard analytics</span>
     </div>
   );
 }
 
-function buildSmartAlerts(events, actionItems) {
-  const alerts = [];
-  const seen = new Set();
-
-  const pushAlert = (alert) => {
-    const key = `${alert.kind}-${alert.eventId}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    alerts.push(alert);
-  };
-
-  // 1. Live or upcoming events with active waitlists or >= 85% capacity
-  for (const event of events) {
-    if (!['published', 'live'].includes(event.status)) continue;
-    const isCurrent = new Date(event.ends_at).getTime() > Date.now() - 86400000;
-    if (!isCurrent) continue;
-    const fill = event.capacity > 0 ? Math.round((event.registered / event.capacity) * 100) : 0;
-
-    if (event.waitlisted > 0) {
-      pushAlert({
-        priority: 1,
-        kind: 'waitlist',
-        eventId: event.id,
-        title: event.title,
-        summary: `${event.waitlisted} guest${event.waitlisted === 1 ? '' : 's'} waiting · ${fill}% full`,
-        badge: 'Waitlist',
-        tone: 'apricot',
-        icon: Users,
-        to: `/app/events/${event.id}?tab=attendees`,
-      });
-    } else if (fill >= 85) {
-      pushAlert({
-        priority: 2,
-        kind: 'near-full',
-        eventId: event.id,
-        title: event.title,
-        summary: `${fill}% capacity filled (${event.registered}/${event.capacity} seats)`,
-        badge: 'Near capacity',
-        tone: 'rose',
-        icon: Flame,
-        to: `/app/events/${event.id}?tab=attendees`,
-      });
-    }
-  }
-
-  // 2. Over-budget events
-  for (const event of events) {
-    if (event.budget_actual > event.budget_planned && event.budget_planned > 0) {
-      const over = event.budget_actual - event.budget_planned;
-      pushAlert({
-        priority: 2,
-        kind: 'over-budget',
-        eventId: event.id,
-        title: event.title,
-        summary: `${money(over)} over planned budget (${money(event.budget_actual)} committed)`,
-        badge: 'Over budget',
-        tone: 'rose',
-        icon: PhilippinePeso,
-        to: `/app/events/${event.id}?tab=budget`,
-      });
-    }
-  }
-
-  // 3. Server-computed operational queue items (unpaid invoices, drafts, missing venues, venue capacity)
-  for (const item of actionItems) {
-    if (item.kind === 'unpaid') {
-      pushAlert({
-        priority: 3,
-        kind: 'unpaid',
-        eventId: item.event_id,
-        title: item.title,
-        summary: `${item.item_count} open invoice${item.item_count === 1 ? '' : 's'} · ${money(item.amount_cents)} due`,
-        badge: 'Unpaid',
-        tone: 'apricot',
-        icon: PhilippinePeso,
-        to: `/app/events/${item.event_id}?tab=budget`,
-      });
-    } else if (item.kind === 'draft') {
-      pushAlert({
-        priority: 4,
-        kind: 'draft',
-        eventId: item.event_id,
-        title: item.title,
-        summary: 'Draft event — publish to open public RSVP',
-        badge: 'Draft',
-        tone: 'muted',
-        icon: CalendarDays,
-        to: `/app/events/${item.event_id}`,
-      });
-    } else if (item.kind === 'venue') {
-      pushAlert({
-        priority: 4,
-        kind: 'venue',
-        eventId: item.event_id,
-        title: item.title,
-        summary: 'Assign a venue before event day',
-        badge: 'Venue TBD',
-        tone: 'apricot',
-        icon: MapPin,
-        to: `/app/events/${item.event_id}`,
-      });
-    } else if (item.kind === 'capacity') {
-      pushAlert({
-        priority: 3,
-        kind: 'capacity',
-        eventId: item.event_id,
-        title: item.title,
-        summary: 'Event capacity exceeds venue room limit',
-        badge: 'Room limit',
-        tone: 'rose',
-        icon: AlertTriangle,
-        to: `/app/events/${item.event_id}`,
-      });
-    }
-  }
-
-  return alerts.sort((a, b) => a.priority - b.priority).slice(0, 4);
-}
-
-const ALERT_ICON_TONE = {
-  rose: 'bg-rose/12 text-rose',
-  apricot: 'bg-apricot/12 text-apricot',
-  muted: 'bg-muted text-muted-foreground',
-};
-
-export default function DashboardPage() {
-  const initial = useApi('/api/analytics');
-  const [snapshot, setSnapshot] = useState(null);
-
-  useEffect(() => {
-    if (initial.data) setSnapshot(initial.data);
-  }, [initial.data]);
-
-  const connected = useAnalyticsStream({ onSnapshot: setSnapshot });
-
-  const events = useMemo(() => snapshot?.events ?? [], [snapshot]);
-  const upcoming = useMemo(() => snapshot?.upcoming ?? [], [snapshot]);
-  const actionItems = useMemo(() => snapshot?.actionItems ?? [], [snapshot]);
-  const smartAlerts = useMemo(() => buildSmartAlerts(events, actionItems), [events, actionItems]);
-
-  if (initial.loading && !snapshot) {
+function StageInspector({ event, index, total, isPreviewing, onPrev, onNext }) {
+  if (!event) {
     return (
-      <div className="reveal">
-        <PageHeader title="Overview" description="Executive pulse across registrations, check-ins, and budgets." />
-        <DashboardSkeleton />
-      </div>
+      <aside className="stage-card ticket-stub flex h-full flex-col justify-center rounded-2xl p-6 text-center">
+        <p className="text-sm font-medium text-foreground">No event selected</p>
+        <p className="mt-1 text-xs text-muted-foreground">Create an event to inspect live readiness and cues here.</p>
+      </aside>
     );
   }
 
-  if (initial.error && !snapshot) {
-    return (
-      <div className="reveal">
-        <PageHeader title="Overview" description="Executive pulse across registrations, check-ins, and budgets." />
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive">
-          <span>{initial.error.message ?? 'Could not load dashboard analytics.'}</span>
-          <Button size="sm" variant="outline" onClick={initial.reload}>
-            <RefreshCw className="size-3.5" /> Retry
+  const fillPct = event.capacity > 0 ? Math.min(100, Math.round((event.registered / event.capacity) * 100)) : 0;
+  const checkinPct = event.registered > 0 ? Math.min(100, Math.round((event.checked_in / event.registered) * 100)) : 0;
+  const unpaidCents = Math.max(0, (event.budget_actual ?? 0) - (event.budget_paid ?? 0));
+  const overBudgetCents = Math.max(0, (event.budget_actual ?? 0) - (event.budget_planned ?? 0));
+  const isLive = event.status === 'live';
+
+  const callouts = [];
+  if (event.waitlisted > 0) {
+    callouts.push({
+      tone: 'apricot',
+      icon: Users,
+      text: `${event.waitlisted} guest${event.waitlisted === 1 ? '' : 's'} waiting on the waitlist`,
+    });
+  }
+  if (overBudgetCents > 0 && (event.budget_planned ?? 0) > 0) {
+    callouts.push({
+      tone: 'rose',
+      icon: AlertTriangle,
+      text: `${money(overBudgetCents)} over planned budget`,
+    });
+  } else if (unpaidCents > 0) {
+    callouts.push({
+      tone: 'apricot',
+      icon: AlertTriangle,
+      text: `${money(unpaidCents)} committed still unpaid`,
+    });
+  }
+  if (callouts.length === 0) {
+    callouts.push({
+      tone: 'press',
+      icon: CheckCircle2,
+      text: isLive ? 'Doors active · metrics streaming live' : 'Ready for doors · all cues clear',
+    });
+  }
+
+  return (
+    <aside className="stage-card ticket-stub flex h-full flex-col overflow-hidden rounded-2xl">
+      {/* Inspector Header + Prev/Next Stepper */}
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-paper-sunk/40 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className={isLive ? 'pulse-dot' : 'pulse-dot-teal'} aria-hidden />
+          <span className="num text-[10px] tracking-[0.16em] text-muted-foreground uppercase">
+            {isPreviewing ? 'Previewing' : 'Stage Inspector'}
+          </span>
+        </div>
+        {total > 1 && (
+          <div className="flex items-center gap-1">
+            <span className="num mr-1 text-[11px] text-muted-foreground">
+              {String(index + 1).padStart(2, '0')}/{String(total).padStart(2, '0')}
+            </span>
+            <button
+              type="button"
+              onClick={onPrev}
+              className="grid size-6 place-items-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-cobalt/40 hover:text-foreground"
+              aria-label="Previous event"
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              className="grid size-6 place-items-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-cobalt/40 hover:text-foreground"
+              aria-label="Next event"
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Top Half — Pass Identity & Dual Readiness Gauges */}
+      <div className="flex-1 p-5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={statusTone[event.status] ?? 'muted'} className="text-[11px]">
+            {statusLabel[event.status] ?? event.status}
+          </Badge>
+          <Badge variant="outline" className="text-[11px] capitalize">
+            {event.category}
+          </Badge>
+        </div>
+
+        <h2 className="mt-3 font-display text-xl leading-snug font-semibold text-foreground">
+          <Link to={`/app/events/${event.id}`} className="transition-colors hover:text-cobalt">
+            {event.title}
+          </Link>
+        </h2>
+
+        <div className="mt-2.5 grid gap-1 text-xs text-muted-foreground">
+          <p className="flex items-center gap-1.5">
+            <CalendarDays className="size-3.5 shrink-0 text-cobalt" />
+            <span className="num truncate">{range(event.starts_at, event.ends_at)}</span>
+          </p>
+          <p className="flex items-center gap-1.5">
+            <MapPin className="size-3.5 shrink-0 text-cobalt" />
+            <span className="truncate">
+              {[event.venue_name, event.venue_city].filter(Boolean).join(' · ') || 'Venue to be confirmed'}
+            </span>
+          </p>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+          <RingGauge
+            value={fillPct}
+            label="Fill Rate"
+            detail={`${event.registered}/${event.capacity}`}
+            color={fillPct >= 95 ? 'var(--rose)' : 'var(--cobalt)'}
+          />
+          <RingGauge
+            value={checkinPct}
+            label="Check-In"
+            detail={`${event.checked_in}/${event.registered}`}
+            color="var(--press)"
+          />
+        </div>
+
+        {(event.totalSeats ?? 0) > 0 && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-cobalt/25 bg-cobalt/[0.05] px-3 py-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <Armchair className="size-3.5 text-cobalt" /> 3D Seats Picked
+            </span>
+            <span className="num font-semibold text-cobalt">
+              {event.seatedCount ?? 0} / {event.totalSeats}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Perforated Backstage Pass Divider */}
+      <div className="ticket-perf relative mx-4" aria-hidden>
+        <span className="ticket-notch ticket-notch-left" />
+        <span className="ticket-notch ticket-notch-right" />
+      </div>
+
+      {/* Bottom Stub — Operational Callouts & 1-Click Actions */}
+      <div className="grid gap-3 bg-paper-sunk/25 p-5">
+        <ul className="grid gap-1.5">
+          {callouts.map((item) => {
+            const Icon = item.icon;
+            return (
+              <li
+                key={item.text}
+                className={cn(
+                  'flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs',
+                  item.tone === 'rose' && 'border-rose/30 bg-rose/10 text-rose',
+                  item.tone === 'apricot' && 'border-apricot/30 bg-apricot/10 text-apricot',
+                  item.tone === 'press' && 'border-press/25 bg-press/10 text-press',
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" />
+                <span className="truncate">{item.text}</span>
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <Button asChild size="sm" className="group col-span-2">
+            <Link to={`/app/events/${event.id}`}>
+              Manage Event
+              <ArrowRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </Link>
+          </Button>
+          {(event.totalSeats ?? 0) > 0 && (
+            <Button asChild variant="outline" size="sm" className="col-span-2 text-xs">
+              <Link to={`/app/events/${event.id}?tab=seats`}>
+                <Box className="size-3.5 text-cobalt" /> View 3D Seats ({event.seatedCount ?? 0}/{event.totalSeats})
+              </Link>
+            </Button>
+          )}
+          <Button asChild variant="outline" size="sm" className="text-xs">
+            <Link to="/app/desk">
+              <ScanLine className="size-3.5" /> Door Desk
+            </Link>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="text-xs"
+            onClick={() => openEvie(`Check readiness, waitlist, and budget status for ${event.title}`)}
+          >
+            <Sparkles className="size-3.5 text-cobalt" /> Ask Evie
           </Button>
         </div>
       </div>
+    </aside>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="grid gap-6" aria-busy="true" aria-live="polite">
+      <div className="h-16 animate-pulse rounded-xl border border-border bg-card/60" />
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="h-[420px] animate-pulse rounded-2xl border border-border bg-card/60 lg:col-span-8" />
+        <div className="h-[420px] animate-pulse rounded-2xl border border-border bg-card/60 lg:col-span-4" />
+      </div>
+      <div className="h-44 animate-pulse rounded-2xl border border-border bg-card/60" />
+      <span className="sr-only">Loading studio dashboard</span>
+    </div>
+  );
+}
+
+export default function DashboardPage() {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const analytics = useApi('/api/analytics');
+  const eventsQuery = useApi('/api/events');
+  const venuesQuery = useApi('/api/venues');
+
+  const [scope, setScope] = useState('all');
+  const [selectedId, setSelectedId] = useState(null);
+  const [hoveredId, setHoveredId] = useState(null);
+  const [creating, setCreating] = useState(false);
+
+  const reloadEvents = eventsQuery.reload;
+  const reloadAnalytics = analytics.reload;
+  const connected = useAnalyticsStream({
+    onSnapshot: () => {
+      reloadEvents();
+    },
+    onSeatBooked: () => {
+      reloadEvents();
+      reloadAnalytics();
+    },
+  });
+
+  const allEvents = useMemo(() => eventsQuery.data?.events ?? [], [eventsQuery.data]);
+
+  const scopedEvents = useMemo(() => {
+    const now = Date.now();
+    return allEvents.filter((event) => {
+      const ended = new Date(event.ends_at).getTime() < now || event.status === 'completed';
+      if (scope === 'upcoming') return !ended && event.status !== 'cancelled';
+      if (scope === 'past') return ended;
+      return true;
+    });
+  }, [allEvents, scope]);
+
+  // Chronological list synced between the graph and the inspector stepper.
+  const orderedScoped = useMemo(() => {
+    return [...scopedEvents].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+  }, [scopedEvents]);
+
+  // Default selection: live event first, else next upcoming event, else first event.
+  const defaultEventId = useMemo(() => {
+    if (orderedScoped.length === 0) return null;
+    const live = orderedScoped.find((e) => e.status === 'live');
+    if (live) return live.id;
+    const now = Date.now();
+    const nextUp = orderedScoped.find((e) => new Date(e.ends_at).getTime() >= now && e.status !== 'cancelled');
+    return (nextUp ?? orderedScoped[0]).id;
+  }, [orderedScoped]);
+
+  useEffect(() => {
+    if (!selectedId || !orderedScoped.some((e) => e.id === selectedId)) {
+      setSelectedId(defaultEventId);
+    }
+  }, [defaultEventId, orderedScoped, selectedId]);
+
+  const activeId = hoveredId && orderedScoped.some((e) => e.id === hoveredId) ? hoveredId : selectedId ?? defaultEventId;
+  const activeIndex = Math.max(
+    0,
+    orderedScoped.findIndex((e) => e.id === activeId),
+  );
+  const inspectedEvent = orderedScoped[activeIndex] ?? null;
+
+  // Editorial Command Header live status summary.
+  const activeEvents = useMemo(
+    () => allEvents.filter((e) => e.status === 'live' || e.status === 'published'),
+    [allEvents],
+  );
+  const liveNow = useMemo(() => allEvents.find((e) => e.status === 'live'), [allEvents]);
+  const nextShow = useMemo(() => {
+    const now = Date.now();
+    return [...allEvents]
+      .filter((e) => (e.status === 'published' || e.status === 'live') && new Date(e.starts_at).getTime() > now)
+      .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())[0];
+  }, [allEvents]);
+
+  // Run-of-Show Cue Rail: upcoming & live first chronologically, fallback to recent events.
+  const cueEvents = useMemo(() => {
+    const now = Date.now();
+    const upcoming = [...allEvents]
+      .filter((e) => (new Date(e.ends_at).getTime() >= now || e.status === 'live') && e.status !== 'cancelled')
+      .sort((a, b) => {
+        if (a.status === 'live' && b.status !== 'live') return -1;
+        if (b.status === 'live' && a.status !== 'live') return 1;
+        return new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime();
+      });
+    return upcoming.length > 0 ? upcoming : [...allEvents].slice(0, 6);
+  }, [allEvents]);
+
+  async function copyPublicLink(event) {
+    const url = `${window.location.origin}/invite/${encodeURIComponent(event.slug)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(`Public invite copied for ${event.title}`);
+    } catch {
+      toast.error('Could not copy invite link');
+    }
+  }
+
+  function stepInspector(delta) {
+    if (orderedScoped.length <= 1) return;
+    const nextIdx = (activeIndex + delta + orderedScoped.length) % orderedScoped.length;
+    setHoveredId(null);
+    setSelectedId(orderedScoped[nextIdx].id);
+  }
+
+  const firstName = String(user?.full_name ?? 'Organizer').split(' ')[0];
+  const loading = (eventsQuery.loading && !eventsQuery.data) || (analytics.loading && !analytics.data);
+  const loadError = eventsQuery.error || analytics.error;
+
+  if (loading) {
+    return <DashboardSkeleton />;
+  }
+
+  if (loadError) {
+    return (
+      <div className="stage-card flex flex-wrap items-center justify-between gap-4 rounded-2xl border-destructive/35 bg-destructive/10 p-5 text-sm text-destructive">
+        <span>{loadError.message ?? 'Could not load studio data.'}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            eventsQuery.reload();
+            analytics.reload();
+          }}
+        >
+          <RefreshCw className="size-3.5" /> Retry
+        </Button>
+      </div>
     );
   }
 
-  if (!snapshot) return null;
-
-  const { totals, activity } = snapshot;
-  const live = upcoming.find((event) => event.status === 'live');
-  const nextUpcoming = upcoming.find((event) => event.status !== 'live') ?? upcoming[0] ?? null;
-  const recent = (activity ?? []).slice(0, 5);
-
-  const totalCapacity = totals.capacity ?? events.reduce((sum, event) => sum + (event.capacity ?? 0), 0);
-  const confirmedCount = totals.confirmed ?? Math.max(0, totals.registrations - totals.waitlisted);
-  const fillPercent = totalCapacity > 0 ? Math.round((confirmedCount / totalCapacity) * 100) : 0;
-  const checkinRate = totals.checkinRate ?? 0;
-  const budgetPct =
-    totals.budget_planned > 0
-      ? Math.round((totals.budget_actual / totals.budget_planned) * 100)
-      : totals.budget_actual > 0
-        ? 100
-        : 0;
-  const budgetTone = budgetPct > 100 ? 'rose' : budgetPct >= 85 ? 'apricot' : 'press';
-
-  const draftCount = totals.draft ?? events.filter((e) => e.status === 'draft').length;
-  const completedCount = totals.completed ?? events.filter((e) => e.status === 'completed').length;
-  const nextDays = nextUpcoming ? daysUntil(nextUpcoming.starts_at) : null;
-
-  const pulseSummary = nextUpcoming
-    ? `${totals.published} active event${totals.published === 1 ? '' : 's'} · Next up: ${nextUpcoming.title} (${
-        nextDays <= 0 ? 'today' : nextDays === 1 ? 'tomorrow' : `in ${nextDays}d`
-      })`
-    : `${totals.events} event${totals.events === 1 ? '' : 's'} in the workspace`;
-
   return (
-    <div className="reveal">
-      <PageHeader
-        title="Overview"
-        description={pulseSummary}
-        meta={
-          <>
-            <span className="flex items-center gap-1.5">
-              <span className={connected ? 'pulse-dot' : 'size-1.5 rounded-full bg-muted-foreground'} />
-              {connected ? 'Live stream connected' : 'Reconnecting…'}
+    <div className="reveal grid gap-7">
+      {/* ZONE 1 — EDITORIAL COMMAND HEADER */}
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs text-foreground/90">
+              <span className={liveNow ? 'pulse-dot' : 'pulse-dot-teal'} aria-hidden />
+              <span className="num">
+                {activeEvents.length} Active Event{activeEvents.length === 1 ? '' : 's'}
+              </span>
+              <span className="text-muted-foreground" aria-hidden>·</span>
+              <span className={cn('truncate', liveNow ? 'font-medium text-rose' : 'text-cobalt')}>
+                {liveNow
+                  ? `Live Now: ${liveNow.title}`
+                  : nextShow
+                    ? `Next Show ${countdownLabel(nextShow.starts_at)}`
+                    : 'Schedule open'}
+              </span>
             </span>
-            <span aria-hidden>·</span>
-            <span>Updated {relative(snapshot.generatedAt)}</span>
-          </>
-        }
-      >
-        <Button asChild variant="outline" size="sm" className="group hover-pill">
-          <Link to="/app/assistant">
-            <AssistantMascot size={20} interactive={false} />
-            Ask Evie
-          </Link>
-        </Button>
-        <Button asChild variant="outline" size="sm" className="group hover-pill">
-          <Link to="/app/desk">
-            <ScanLine className="transition-transform duration-200 group-hover:scale-105" /> Check-in Desk
-          </Link>
-        </Button>
-        <Button asChild size="sm" className="group">
-          <Link to="/app/events">
-            <Plus className="transition-transform duration-200 group-hover:scale-105" /> Create Event
-          </Link>
-        </Button>
-      </PageHeader>
+          </div>
+          <h1 className="mt-3 font-display text-[clamp(1.75rem,3.4vw,2.35rem)] leading-[1.04] font-semibold tracking-tight text-foreground">
+            {greetingPrefix()}, {firstName}
+          </h1>
+        </div>
 
-      {totals.events === 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => openEvie('Summarize event health right now')}>
+            <Sparkles className="size-3.5 text-cobalt" /> Ask Evie
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/desk">
+              <ScanLine className="size-3.5" /> Door Desk
+            </Link>
+          </Button>
+          <Button type="button" size="sm" className="group" onClick={() => setCreating(true)}>
+            <Plus className="size-4 transition-transform duration-200 group-hover:rotate-90" /> New Event
+          </Button>
+        </div>
+      </header>
+
+      {allEvents.length === 0 ? (
         <Empty
-          title="Your command center is ready"
-          body="Create your first event to unlock live capacity charts, QR door check-ins, waitlist automation, and budget tracking."
+          title="Your backstage canvas is clear"
+          body="Create your first event to unlock live attendance graphs, stage readiness gauges, and instant guest QR passes."
           action={
-            <Button asChild size="sm">
-              <Link to="/app/events">
-                <Plus /> Create your first event
-              </Link>
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <Plus /> Create your first event
             </Button>
           }
         />
       ) : (
         <>
-          {live && (
-            <div className="group hover-card mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 overflow-hidden rounded-lg border border-rail-rule bg-rail px-5 py-3.5 text-sidebar-foreground">
-              <span className="flex items-center gap-2 text-[11px] tracking-[0.1em] text-sidebar-foreground/60">
-                <span className="pulse-dot" /> LIVE NOW
-              </span>
-              <Link
-                to={`/app/events/${live.id}`}
-                className="font-display text-base font-semibold transition-colors hover:text-rose"
-              >
-                {live.title}
-              </Link>
-              <div className="flex items-baseline gap-1.5">
-                <span className="num font-display text-xl leading-none font-semibold">{live.checked_in}</span>
-                <span className="text-xs text-sidebar-foreground/55">checked in of {live.registered}</span>
-              </div>
-              <div
-                className="hidden max-w-44 flex-1 sm:block"
-                title={`${live.checked_in} checked in of ${live.registered} registered (${
-                  live.registered ? Math.round((live.checked_in / live.registered) * 100) : 0
-                }%)`}
-              >
-                <Progress
-                  value={live.checked_in}
-                  max={Math.max(live.registered, 1)}
-                  tone="rose"
-                  className="bg-sidebar-accent"
-                />
-              </div>
-              <Button asChild size="sm" variant="secondary" className="group/cta ml-auto">
-                <Link to={`/app/events/${live.id}?tab=door`}>
-                  Open door desk
-                  <ArrowRight className="transition-transform duration-180 group-hover/cta:translate-x-0.5" />
-                </Link>
-              </Button>
+          {/* ZONE 2 — MASTER-DETAIL INTERACTIVE GRAPH STAGE (8 + 4 COLS) */}
+          <div className="grid min-w-0 gap-6 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-8">
+              <OverviewGraph
+                events={orderedScoped}
+                scope={scope}
+                onScopeChange={setScope}
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onHoverChange={setHoveredId}
+                onSelect={(id) => {
+                  setHoveredId(null);
+                  setSelectedId(id);
+                }}
+                connected={connected}
+              />
             </div>
-          )}
 
-          {/* 4 Enriched KPI Stat Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Link
-              to="/app/attendees"
-              title={`${totals.registrations.toLocaleString()} active registrations (${confirmedCount.toLocaleString()} confirmed of ${totalCapacity.toLocaleString()} total capacity)`}
-              className="group hover-card flex flex-col justify-between rounded-lg border bg-card p-4"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Total Registrations</span>
-                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-cobalt/10 text-cobalt transition-transform duration-200 group-hover:scale-[1.06]">
-                  <Users className="size-3.5" />
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="num font-display text-2xl leading-none font-semibold">
-                  {compact(totals.registrations)}
-                </span>
-                <Badge variant={fillPercent >= 85 ? 'rose' : 'primary'} className="hover-pill text-[10px]">
-                  {fillPercent}% capacity
-                </Badge>
-              </div>
-              <div className="mt-3">
-                <Progress value={fillPercent} max={100} tone={fillPercent >= 90 ? 'rose' : 'primary'} />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span className="num">
-                    {confirmedCount.toLocaleString()} / {totalCapacity.toLocaleString()} seats
-                  </span>
-                  {totals.waitlisted > 0 ? (
-                    <span className="num font-medium text-apricot">{totals.waitlisted} waitlisted</span>
-                  ) : (
-                    <ArrowRight className="size-3 opacity-0 transition-all duration-180 group-hover:translate-x-0.5 group-hover:opacity-75" />
-                  )}
-                </div>
-              </div>
-            </Link>
-
-            <Link
-              to="/app/desk"
-              title={`${totals.checked_in.toLocaleString()} checked in out of ${totals.registrations.toLocaleString()} registered (${checkinRate}%)`}
-              className="group hover-card flex flex-col justify-between rounded-lg border bg-card p-4"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Check-In Rate</span>
-                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-press/10 text-press transition-transform duration-200 group-hover:scale-[1.06]">
-                  <ScanLine className="size-3.5" />
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="num font-display text-2xl leading-none font-semibold">{checkinRate}%</span>
-                <span className="num text-xs text-muted-foreground">
-                  {totals.checked_in.toLocaleString()} / {totals.registrations.toLocaleString()}
-                </span>
-              </div>
-              <div className="mt-3">
-                <Progress value={checkinRate} max={100} tone="press" />
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>Through the door</span>
-                  <ArrowRight className="size-3 opacity-0 transition-all duration-180 group-hover:translate-x-0.5 group-hover:opacity-75" />
-                </div>
-              </div>
-            </Link>
-
-            <Link
-              to="/app/events"
-              title={`${totals.events} total events: ${totals.published} active, ${draftCount} draft, ${completedCount} completed`}
-              className="group hover-card flex flex-col justify-between rounded-lg border bg-card p-4"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Active Events</span>
-                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-rose/12 text-rose transition-transform duration-200 group-hover:scale-[1.06]">
-                  <CalendarDays className="size-3.5" />
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="num font-display text-2xl leading-none font-semibold">{totals.events}</span>
-                <span className="text-xs text-muted-foreground">total scheduled</span>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-1">
-                <Badge variant="primary" className="text-[10px]">
-                  {totals.published} Published
-                </Badge>
-                <Badge variant="muted" className="text-[10px]">
-                  {draftCount} Draft
-                </Badge>
-                <Badge variant="press" className="text-[10px]">
-                  {completedCount} Done
-                </Badge>
-              </div>
-            </Link>
-
-            <Link
-              to="/app/reports"
-              title={`${money(totals.budget_actual)} spent of ${money(totals.budget_planned)} planned (${budgetPct}%)`}
-              className="group hover-card flex flex-col justify-between rounded-lg border bg-card p-4"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Budget Overview</span>
-                <span
-                  className={cn(
-                    'grid size-7 shrink-0 place-items-center rounded-md transition-transform duration-200 group-hover:scale-[1.06]',
-                    budgetPct > 100
-                      ? 'bg-rose/12 text-rose'
-                      : budgetPct >= 85
-                        ? 'bg-apricot/12 text-apricot'
-                        : 'bg-press/10 text-press',
-                  )}
-                >
-                  <PhilippinePeso className="size-3.5" />
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="num font-display text-2xl leading-none font-semibold">
-                  {money(totals.budget_actual)}
-                </span>
-                <span className="num text-xs text-muted-foreground">of {money(totals.budget_planned)}</span>
-              </div>
-              <div className="mt-3">
-                <Progress value={budgetPct} max={100} tone={budgetTone} />
-                <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                  <span className={cn('num', totals.budgetVariance < 0 ? 'font-medium text-rose' : 'text-muted-foreground')}>
-                    {totals.budgetVariance >= 0
-                      ? `${money(totals.budgetVariance)} remaining`
-                      : `${money(Math.abs(totals.budgetVariance))} over plan`}
-                  </span>
-                  <span className="num text-muted-foreground">{budgetPct}%</span>
-                </div>
-              </div>
-            </Link>
+            <div className="min-w-0 lg:col-span-4">
+              <StageInspector
+                event={inspectedEvent}
+                index={activeIndex}
+                total={orderedScoped.length}
+                isPreviewing={Boolean(hoveredId && hoveredId !== selectedId)}
+                onPrev={() => stepInspector(-1)}
+                onNext={() => stepInspector(1)}
+              />
+            </div>
           </div>
 
-          {/* Main Analytics Row: 8-col Interactive Chart + 4-col Operational Companion */}
-          <div className="mt-6 grid items-start gap-6 lg:grid-cols-12">
-            <div className="min-w-0 lg:col-span-8">
-              <OverviewChart events={events} />
-            </div>
+          {/* ZONE 3 — PRODUCTION RUN-OF-SHOW CUE RAIL */}
+          <section className="stage-card overflow-hidden rounded-2xl">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper-sunk/35 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <h2 className="font-display text-sm font-semibold text-foreground">Run-of-Show Cue Rail</h2>
+                <span className="num rounded-full border border-border bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground">
+                  {cueEvents.length} queued
+                </span>
+              </div>
+              <Link
+                to="/app/events"
+                className="group inline-flex items-center gap-1 text-xs font-medium text-cobalt hover:underline"
+              >
+                All events
+                <ArrowRight className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </Link>
+            </header>
 
-            <div className="grid min-w-0 gap-5 lg:col-span-4">
-              {/* Attendance Funnel Summary */}
-              <section className="rounded-lg border bg-card p-4 transition-colors duration-200 hover:border-primary/25">
-                <header className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold">Attendance funnel</h2>
-                    <p className="text-xs text-muted-foreground">Capacity to door conversion</p>
-                  </div>
-                  {totals.waitlisted > 0 && (
-                    <Badge variant="apricot" className="hover-pill">
-                      +{totals.waitlisted} waitlisted
-                    </Badge>
-                  )}
-                </header>
+            <ul className="divide-y divide-border" onMouseLeave={() => setHoveredId(null)}>
+              {cueEvents.map((event) => {
+                const { day, month } = stubDate(event.starts_at);
+                const regPct = event.capacity > 0 ? Math.min(100, Math.round((event.registered / event.capacity) * 100)) : 0;
+                const inPct = event.capacity > 0 ? Math.min(100, Math.round((event.checked_in / event.capacity) * 100)) : 0;
+                const isSelected = inspectedEvent?.id === event.id;
 
-                <div className="mt-4 grid gap-3.5">
-                  <div className="group" title={`${totalCapacity.toLocaleString()} total available seats`}>
-                    <div className="flex items-baseline justify-between text-xs">
-                      <span className="font-medium text-foreground">Total capacity</span>
-                      <span className="num text-muted-foreground">{totalCapacity.toLocaleString()} seats</span>
-                    </div>
-                    <Progress value={totalCapacity > 0 ? 100 : 0} max={100} tone="primary" className="mt-1.5 opacity-35" />
-                  </div>
-
-                  <div
-                    className="group"
-                    title={`${confirmedCount.toLocaleString()} confirmed seats (${fillPercent}% of total capacity)`}
+                return (
+                  <li
+                    key={event.id}
+                    onMouseEnter={() => {
+                      if (orderedScoped.some((e) => e.id === event.id)) setHoveredId(event.id);
+                    }}
+                    onClick={() => {
+                      if (orderedScoped.some((e) => e.id === event.id)) {
+                        setHoveredId(null);
+                        setSelectedId(event.id);
+                      }
+                    }}
+                    className={cn(
+                      'cue-row group grid grid-cols-1 gap-3 px-5 py-3.5 md:grid-cols-[5.5rem_minmax(0,1fr)_13.5rem_auto] md:items-center md:gap-4',
+                      isSelected && 'bg-cobalt/[0.05]',
+                    )}
                   >
-                    <div className="flex items-baseline justify-between text-xs">
-                      <span className="font-medium text-foreground">Confirmed RSVPs</span>
-                      <span className="num text-cobalt">
-                        {confirmedCount.toLocaleString()} <span className="text-muted-foreground">({fillPercent}%)</span>
+                    {/* Col 1: Fixed-width monospace date stamp + status indicator */}
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          event.status === 'live' && 'bg-rose',
+                          event.status === 'published' && 'bg-cobalt',
+                          event.status === 'draft' && 'bg-apricot',
+                          event.status === 'completed' && 'bg-press',
+                          event.status === 'cancelled' && 'bg-muted-foreground',
+                        )}
+                        title={statusLabel[event.status] ?? event.status}
+                      />
+                      <span className="num text-xs font-medium tracking-wider text-foreground/90 uppercase">
+                        {month} {day}
                       </span>
                     </div>
-                    <Progress value={fillPercent} max={100} tone="primary" className="mt-1.5" />
-                  </div>
 
-                  <div
-                    className="group"
-                    title={`${totals.checked_in.toLocaleString()} checked in (${checkinRate}% of registered guests)`}
-                  >
-                    <div className="flex items-baseline justify-between text-xs">
-                      <span className="font-medium text-foreground">Checked-In at door</span>
-                      <span className="num text-press">
-                        {totals.checked_in.toLocaleString()}{' '}
-                        <span className="text-muted-foreground">({checkinRate}% show-up)</span>
-                      </span>
-                    </div>
-                    <Progress value={checkinRate} max={100} tone="press" className="mt-1.5" />
-                  </div>
-                </div>
-              </section>
-
-              {/* Needs Attention Smart Ops Feed */}
-              <section className="overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25">
-                <header className="flex items-center justify-between border-b px-4 py-3">
-                  <div>
-                    <h2 className="text-sm font-semibold">Needs attention</h2>
-                    <p className="text-xs text-muted-foreground">Live operational priorities</p>
-                  </div>
-                  <Badge variant={smartAlerts.length ? 'apricot' : 'press'} className="hover-pill">
-                    {smartAlerts.length ? `${smartAlerts.length} active` : 'On track'}
-                  </Badge>
-                </header>
-
-                {smartAlerts.length === 0 ? (
-                  <div className="flex items-center gap-3 px-4 py-5 text-sm">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-press/10 text-press">
-                      <CheckCircle2 className="size-4" />
-                    </span>
-                    <div>
-                      <p className="font-medium text-foreground">All systems on track</p>
-                      <p className="text-xs text-muted-foreground">
-                        No capacity bottlenecks, unpaid invoices, or unpublished drafts right now.
+                    {/* Col 2: Title, Venue & 3D Seat Chip */}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/app/events/${event.id}`}
+                          className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-cobalt"
+                        >
+                          {event.title}
+                        </Link>
+                        {event.status === 'live' && (
+                          <Badge variant="rose" className="shrink-0 text-[10px]">
+                            Live
+                          </Badge>
+                        )}
+                        {(event.totalSeats ?? 0) > 0 && (
+                          <span className="num shrink-0 rounded-full border border-cobalt/25 bg-cobalt/[0.06] px-2 py-0.5 text-[10px] font-medium text-cobalt">
+                            {event.seatedCount ?? 0}/{event.totalSeats} seats
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {event.venue_name ?? 'Venue TBD'} ·{' '}
+                        <span className="num">{range(event.starts_at, event.ends_at)}</span>
                       </p>
                     </div>
-                  </div>
-                ) : (
-                  <ul className="divide-y">
-                    {smartAlerts.map((alert) => {
-                      const Icon = alert.icon;
-                      return (
-                        <li key={`${alert.kind}-${alert.eventId}`}>
-                          <Link to={alert.to} className="group hover-row flex items-center gap-3 px-4 py-2.5">
-                            <span
-                              className={cn(
-                                'grid size-7 shrink-0 place-items-center rounded-md transition-transform duration-200 group-hover:scale-[1.06]',
-                                ALERT_ICON_TONE[alert.tone] ?? ALERT_ICON_TONE.apricot,
-                              )}
-                            >
-                              <Icon className="size-3.5" />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium transition-colors group-hover:text-cobalt">
-                                {alert.title}
-                              </span>
-                              <span className="block truncate text-xs text-muted-foreground">{alert.summary}</span>
-                            </span>
-                            <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-180 group-hover:translate-x-0.5 group-hover:text-cobalt" />
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            </div>
-          </div>
 
-          {/* Bottom Row: Upcoming Events Snapshot (8 cols) + Live Door Feed (4 cols) */}
-          <div className="mt-6 grid items-start gap-6 lg:grid-cols-12">
-            <section className="min-w-0 overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-8">
-              <header className="flex items-center justify-between border-b px-4 py-3 sm:px-5">
-                <div>
-                  <h2 className="text-sm font-semibold">Upcoming events snapshot</h2>
-                  <p className="text-xs text-muted-foreground">
-                    Dual bar shows room fill (cobalt) overlaid with checked-in attendance (green).
-                  </p>
-                </div>
-                <Link
-                  to="/app/events"
-                  className="group inline-flex items-center gap-1 text-xs font-medium text-cobalt hover:underline"
-                >
-                  All events
-                  <ArrowRight className="size-3 transition-transform duration-180 group-hover:translate-x-0.5" />
-                </Link>
-              </header>
-
-              {upcoming.length === 0 ? (
-                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-                  No upcoming published events.{' '}
-                  <Link to="/app/events" className="font-medium text-cobalt hover:underline">
-                    Publish a draft or create a new event
-                  </Link>
-                  .
-                </div>
-              ) : (
-                <ul className="divide-y">
-                  {upcoming.map((event) => {
-                    const { day, month } = stubDate(event.starts_at);
-                    const cap = Math.max(event.capacity, 1);
-                    const regPct = Math.min(100, Math.round((event.registered / cap) * 100));
-                    const inPct = Math.min(regPct, Math.round((event.checked_in / cap) * 100));
-                    const hasPublicLink = Boolean(
-                      event.slug && ['published', 'live', 'completed'].includes(event.status),
-                    );
-
-                    return (
-                      <li
-                        key={event.id}
-                        className="group hover-row flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 sm:flex-nowrap sm:px-5"
-                      >
-                        <div className="w-10 shrink-0 rounded-md bg-paper-sunk/60 py-1 text-center transition-colors group-hover:bg-card">
-                          <div className="font-display text-base leading-none font-semibold">{day}</div>
-                          <div className="mt-0.5 text-[10px] tracking-[0.12em] text-muted-foreground">{month}</div>
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Link
-                              to={`/app/events/${event.id}`}
-                              className="truncate text-sm font-semibold transition-colors group-hover:text-cobalt"
-                            >
-                              {event.title}
-                            </Link>
-                            <Badge variant={statusTone[event.status] ?? 'muted'} className="text-[10px]">
-                              {statusLabel[event.status] ?? event.status}
-                            </Badge>
-                            {event.waitlisted > 0 && (
-                              <Badge variant="apricot" className="text-[10px]">
-                                +{event.waitlisted} wait
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {event.venue_name ?? 'Venue TBD'} · {range(event.starts_at, event.ends_at)}
-                          </p>
-                        </div>
-
-                        {/* Dual mini progress bar: Registered + Checked-In overlay */}
-                        <div
-                          className="w-full sm:w-40"
-                          title={`Registered: ${event.registered}/${event.capacity} (${regPct}%) · Checked in: ${event.checked_in}`}
-                        >
-                          <div className="flex items-baseline justify-between text-[11px]">
-                            <span className="num text-muted-foreground">
-                              {event.registered}/{event.capacity}
-                            </span>
-                            <span className="num font-medium text-press">{event.checked_in} in</span>
-                          </div>
-                          <div className="progress-track relative mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
-                            <div
-                              className="progress-fill absolute inset-y-0 left-0 rounded-full bg-cobalt/45"
-                              style={{ width: `${regPct}%` }}
-                            />
-                            <div
-                              className="progress-fill absolute inset-y-0 left-0 rounded-full bg-press"
-                              style={{ width: `${inPct}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="hover-reveal flex shrink-0 items-center gap-1">
-                          <Link
-                            to={`/app/events/${event.id}?tab=door`}
-                            className="hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
-                          >
-                            <ScanLine className="size-3" /> Desk
-                          </Link>
-                          {hasPublicLink && (
-                            <a
-                              href={`/invite/${encodeURIComponent(event.slug)}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
-                            >
-                              <ExternalLink className="size-3" /> Public
-                            </a>
-                          )}
-                          <Link
-                            to={`/app/events/${event.id}`}
-                            className="group/manage hover-pill inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-cobalt hover:border-cobalt/25 hover:bg-cobalt/8"
-                          >
-                            Manage
-                            <ArrowRight className="size-3 transition-transform duration-180 group-hover/manage:translate-x-0.5" />
-                          </Link>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            {/* Live Door Activity Feed */}
-            <section className="min-w-0 overflow-hidden rounded-lg border bg-card transition-colors duration-200 hover:border-primary/25 lg:col-span-4">
-              <header className="flex items-center justify-between border-b px-4 py-3">
-                <h2 className="text-sm font-semibold">At the door</h2>
-                <Badge variant={connected ? 'rose' : 'muted'} className="hover-pill">
-                  {connected ? 'live' : 'paused'}
-                </Badge>
-              </header>
-              <ul className="divide-y">
-                {recent.length === 0 && (
-                  <li className="px-4 py-8 text-center text-sm text-muted-foreground">No scans yet.</li>
-                )}
-                {recent.map((entry) => (
-                  <li key={entry.id}>
-                    <Link
-                      to={`/app/events/${entry.event_id}?tab=door`}
-                      className="group hover-row flex items-center gap-3 px-4 py-2.5"
+                    {/* Col 3: Dedicated Capacity & Check-In Ribbon (fixed column width, aligned tabular-nums) */}
+                    <div
+                      className="w-full"
+                      title={`${event.registered} registered (${regPct}%), ${event.checked_in} checked in, capacity ${event.capacity}`}
                     >
-                      <span
-                        className={
-                          entry.action === 'check_in'
-                            ? 'grid size-7 shrink-0 place-items-center rounded-full bg-press/10 text-press transition-transform duration-200 group-hover:scale-[1.06]'
-                            : 'grid size-7 shrink-0 place-items-center rounded-full bg-apricot/12 text-apricot transition-transform duration-200 group-hover:scale-[1.06]'
-                        }
-                      >
-                        <ScanLine className="size-3.5" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium transition-colors group-hover:text-cobalt">
-                          {entry.attendee_name}
+                      <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                        <span className="num whitespace-nowrap text-foreground/90">
+                          {event.registered}/{event.capacity}
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">{entry.event_title}</span>
-                      </span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{relative(entry.created_at)}</span>
-                    </Link>
+                        <span className="num whitespace-nowrap text-muted-foreground">
+                          <span className="text-press">{event.checked_in} in</span> · {regPct}%
+                        </span>
+                      </div>
+                      <div className="relative mt-1.5 h-2 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="progress-sheen absolute inset-y-0 left-0 rounded-full bg-cobalt/45 transition-[width] duration-300"
+                          style={{ width: `${regPct}%` }}
+                        />
+                        <div
+                          className="absolute inset-y-0 left-0 rounded-full bg-press transition-[width] duration-300"
+                          style={{ width: `${inPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Col 4: Dedicated Non-Overlapping Action Slot (0px shift, never covers %) */}
+                    <div className="flex shrink-0 items-center justify-end gap-1 opacity-80 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                      {(event.totalSeats ?? 0) > 0 && (
+                        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs text-cobalt">
+                          <Link
+                            to={`/app/events/${event.id}?tab=seats`}
+                            onClick={(e) => e.stopPropagation()}
+                            title="Open Live 3D Seat Map"
+                          >
+                            <Box className="size-3.5" /> 3D
+                          </Link>
+                        </Button>
+                      )}
+                      <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
+                        <Link to="/app/desk" onClick={(e) => e.stopPropagation()}>
+                          <ScanLine className="size-3.5" /> Desk
+                        </Link>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copyPublicLink(event);
+                        }}
+                      >
+                        <Link2 className="size-3.5" /> Link
+                      </Button>
+                      <Button asChild variant="outline" size="sm" className="h-7 px-2.5 text-xs">
+                        <Link to={`/app/events/${event.id}`} onClick={(e) => e.stopPropagation()}>
+                          Open <ArrowRight className="size-3" />
+                        </Link>
+                      </Button>
+                    </div>
                   </li>
-                ))}
-              </ul>
-              <div className="hairline px-4 py-2.5">
-                <Link to="/app/reports" className="group inline-flex items-center gap-1.5 text-xs text-cobalt hover:underline">
-                  <TrendingUp className="size-3.5 transition-transform duration-180 group-hover:translate-x-0.5" />
-                  See full attendance reports
-                </Link>
-              </div>
-            </section>
-          </div>
+                );
+              })}
+            </ul>
+          </section>
         </>
       )}
+
+      <EventFormDialog
+        open={creating}
+        onOpenChange={setCreating}
+        venues={venuesQuery.data?.venues ?? []}
+        onSaved={(event) => {
+          eventsQuery.reload();
+          analytics.reload();
+          if (event) navigate(`/app/events/${event.id}`);
+        }}
+      />
     </div>
   );
 }

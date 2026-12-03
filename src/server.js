@@ -15,6 +15,7 @@ import assistantRoutes from './routes/assistant.js';
 import publicEventRoutes from './routes/public-events.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const publicDir = path.join(here, '..', 'public');
 const app = express();
 
 app.disable('x-powered-by');
@@ -27,7 +28,7 @@ app.use((_req, res, next) => {
 });
 
 app.use(express.json({ limit: '100kb' }));
-app.use(express.static(path.join(here, '..', 'public')));
+app.use(express.static(publicDir));
 
 app.get('/api/health', async (_req, res) => {
   try {
@@ -54,11 +55,10 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown API endpoin
 // The React app owns the routes: anything that is not a file and not an API
 // call gets index.html, and client/src/App.jsx takes it from there. A request
 // that looks like a file still 404s honestly instead of returning HTML.
-const clientIndex = path.join(here, '..', 'public', 'index.html');
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   if (req.path.includes('.')) return next();
-  res.sendFile(clientIndex, (err) => {
+  res.sendFile('index.html', { root: publicDir }, (err) => {
     if (!err) return;
     if (err.code === 'ENOENT') {
       return res.status(503).send('Client build not found. Run `npm run build` (or use `npm run dev`).');
